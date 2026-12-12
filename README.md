@@ -1,233 +1,96 @@
 # 🌾 Agri-Geo-AI
 ### AI-Powered Paddy Crop Monitoring and Geospatial Intelligence Platform
 
-**Agri-Geo-AI** is an AI-powered agricultural intelligence platform designed to help farmers monitor paddy crop health using satellite-based geospatial analysis, machine learning, weather information, and intelligent recommendations.
+## 🚀 Overview
 
-The platform combines Sentinel-2 satellite data, vegetation indices, and an XGBoost machine learning model to support crop stress identification and data-driven farm management.
+Agri-Geo-AI is an intelligent agricultural monitoring platform designed to help farmers monitor paddy crop health using satellite-based geospatial analysis, machine learning, weather information, and AI-powered recommendations.
 
----
+The platform integrates Sentinel-2 satellite data, vegetation indices, and an XGBoost machine learning model to identify potential crop stress and support data-driven agricultural decision-making.
 
 ## 🚨 Problem Statement
 
-Farmers often face difficulties identifying crop health problems, vegetation stress, and water-related issues at an early stage.
+Farmers often struggle to identify crop health problems, vegetation stress, and water-related issues at an early stage.
 
-Traditional field monitoring methods can be time-consuming, expensive, and difficult to scale across large agricultural areas.
+Traditional field monitoring methods are time-consuming, expensive, and difficult to scale across large agricultural areas.
 
-There is a need for an intelligent, geospatially enabled system that helps farmers monitor crop conditions and make informed agricultural decisions.
+There is a need for an intelligent, location-based agricultural monitoring system that provides timely crop insights.
 
-## 💡 Proposed Solution
+## 💡 Our Solution
 
-Agri-Geo-AI provides an integrated crop monitoring platform that:
+Agri-Geo-AI combines geospatial intelligence and machine learning to provide a digital crop monitoring solution.
 
-- Uses geospatial farm location information.
-- Integrates Sentinel-2 satellite-based vegetation analysis.
-- Evaluates NDVI, NDWI, and EVI indicators.
-- Uses machine learning for crop stress classification.
-- Provides weather information for agricultural monitoring.
-- Generates crop health insights and recommendations.
-- Presents farm information through an interactive dashboard.
+Farmers can select their farm location and access satellite-based crop analysis, weather information, crop predictions, and intelligent recommendations.
 
 ## ✨ Key Features
 
-### 1. Geospatial Farm Monitoring
-- Farm location search and selection.
-- Latitude and longitude-based farm registration.
-- Geocoding using OpenStreetMap Nominatim, Photon, and Open-Meteo.
-
-### 2. Satellite-Based Crop Analysis
-- Sentinel-2 satellite data integration.
-- NDVI – Normalized Difference Vegetation Index.
-- NDWI – Normalized Difference Water Index.
-- EVI – Enhanced Vegetation Index.
-- Vegetation and water-related crop monitoring.
-
-### 3. AI-Based Crop Stress Prediction
-- XGBoost machine learning model.
-- Crop health classification.
-- Stress identification and confidence reporting.
-- Prediction-based monitoring insights.
-
-### 4. Weather Intelligence
-- Weather information integration.
-- Temperature, humidity, rainfall, and wind monitoring.
-- Weather information for agricultural decision support.
-
-### 5. Intelligent Recommendations
-- Crop health monitoring insights.
-- Water stress recommendations.
-- Farm management suggestions.
-- Historical crop health trends.
-
-### 6. Interactive Dashboard
-- Farm health overview.
-- Satellite analysis interface.
-- Crop prediction dashboard.
-- Weather monitoring.
-- Reports and notifications.
-
-## 🏗️ System Architecture
-
-```mermaid
-flowchart TD
-    A[Farmer / User] --> B[React Web Application]
-    B --> C[Farm Location Selection]
-    C --> D[Flask Backend API]
-    D --> E[Geospatial Processing]
-    E --> F[Sentinel-2 Satellite Data]
-    F --> G[NDVI NDWI EVI]
-    G --> H[XGBoost ML Model]
-    I[Weather Services] --> D
-    H --> J[Crop Health Classification]
-    J --> K[AI Recommendations]
-    K --> L[Dashboard and Reports]
-```
-
-## 🧠 Machine Learning Approach
-
-**Model:** XGBoost Classification
-
-The machine learning component is designed to evaluate crop-related features and classify crop health conditions.
-
-Input features include:
-- NDVI
-- NDWI
-- EVI
-- Weather-related parameters
-
-Expected output:
-- Healthy crop condition
-- Moderate crop stress
-- Severe crop stress
-
-The system also provides prediction confidence and crop management recommendations.
+- **Farm Location Selection:** Select and manage farm locations using geospatial information.
+- **Satellite Analysis:** Integrate Sentinel-2 satellite data for agricultural monitoring.
+- **Vegetation Indices:** Analyze vegetation indicators to understand crop conditions.
+- **AI-Based Prediction:** Use an XGBoost machine learning model for crop condition prediction.
+- **Weather Monitoring:** Access weather-related information for agricultural decision-making.
+- **Smart Recommendations:** Generate recommendations based on available crop and environmental information.
+- **Interactive Dashboard:** Visualize farm information, crop health indicators, and analysis results.
+- **Farm Health Visualization:** View geographical and analytical information through interactive visualizations.
 
 ## 🛠️ Technology Stack
 
-| Category | Technologies |
-|---|---|
-| Frontend | React.js, JavaScript |
-| Styling | Tailwind CSS |
-| Build Tool | Vite |
-| Backend | Python, Flask |
-| Machine Learning | XGBoost, Scikit-learn |
-| Satellite Data | Sentinel-2 |
-| Geospatial Services | OpenStreetMap, Photon, Open-Meteo Geocoding |
-| Data Processing | Pandas, NumPy |
-| Database | SQLite |
-| API Communication | REST API, Axios |
-| Model Storage | Joblib |
+### Frontend
+- React.js
+- Vite
+- JavaScript
+- Tailwind CSS
 
-## 📂 Project Structure
+### Backend
+- Python
+- Flask
+- REST APIs
 
-```text
-Agri-Geo-AI/
-│
-├── backend/
-│   ├── models/
-│   ├── routes/
-│   ├── utils/
-│   ├── app.py
-│   ├── main.py
-│   ├── geocode.py
-│   ├── satellite.py
-│   ├── prediction.py
-│   ├── recommendation.py
-│   ├── weather.py
-│   ├── train_xgboost.py
-│   ├── requirements.txt
-│   └── database.db
-│
-├── public/
-│
-├── src/
-│   ├── assets/
-│   ├── components/
-│   ├── context/
-│   ├── data/
-│   ├── pages/
-│   ├── services/
-│   └── main.jsx
-│
-├── index.html
-├── package.json
-├── package-lock.json
-├── tailwind.config.js
-├── vite.config.js
-└── README.md
-```
+### Machine Learning
+- XGBoost
+- Scikit-learn
+- Joblib
+- Pandas
 
-## ⚙️ Installation and Setup
+### Geospatial and Satellite Technology
+- Sentinel-2 Satellite Data
+- Vegetation Indices
+- Geospatial Analysis
+- Location and Geocoding Services
 
-### Prerequisites
+## 🏗️ System Architecture
 
-- Python 3.10 or compatible version
-- Node.js and npm
-- Git
+1. User selects a farm location.
+2. The application processes farm location information.
+3. Satellite and weather information are collected through the backend services.
+4. Vegetation indicators and relevant features are processed.
+5. The trained machine learning model performs crop condition prediction.
+6. The platform displays analysis results and recommendations through the dashboard.
 
-### 1. Clone the Repository
+## 🎯 Impact
 
-```bash
-git clone https://github.com/rakeshdavuluri/Agri-Geo-Ai.git
-cd Agri-Geo-Ai
-```
-
-### 2. Install Frontend Dependencies
-
-```bash
-npm install
-```
-
-### 3. Install Backend Dependencies
-
-```bash
-cd backend
-pip install -r requirements.txt
-```
-
-### 4. Start the Backend
-
-Run the configured backend entry point (`main.py` or `app.py`, depending on the application configuration).
-
-For example:
-
-```bash
-python main.py
-```
-
-### 5. Start the Frontend
-
-Open another terminal in the project root:
-
-```bash
-npm run dev
-```
-
-Open the local development URL displayed by Vite in your browser.
+- Supports early identification of potential crop stress.
+- Reduces dependence on continuous manual field monitoring.
+- Helps farmers make informed agricultural decisions.
+- Promotes data-driven and precision agriculture.
+- Supports scalable agricultural monitoring.
 
 ## 🔮 Future Enhancements
 
-- Real-time satellite data processing and monitoring.
-- Field-level crop stress mapping.
-- Improved prediction accuracy using additional agricultural datasets.
 - Mobile application for farmers.
-- Multilingual farmer assistance.
-- Early warning notifications for crop stress.
-- Integration with additional agricultural data sources.
+- More advanced crop disease detection.
+- Real-time alerts for potential crop stress.
+- Expanded crop support beyond paddy.
+- Improved satellite-based predictive analytics.
 
-## 🌍 Impact
+## 👨‍💻 Project
 
-Agri-Geo-AI aims to support:
+**Project Name:** Agri-Geo-AI  
+**Domain:** Agriculture | Artificial Intelligence | Machine Learning | Geospatial Technology
 
-- Smarter agricultural monitoring.
-- Early identification of crop stress.
-- Better water resource management.
-- Data-driven farming decisions.
-- Sustainable agricultural practices.
+## 📌 Repository
 
-## 👨‍💻 Project Repository
-
-**GitHub:** https://github.com/rakeshdavuluri/Agri-Geo-Ai
+[Agri-Geo-AI on GitHub](https://github.com/rakeshdavuluri/Agri-Geo-Ai)
 
 ---
 
-*Agri-Geo-AI – Transforming Agricultural Monitoring Through Artificial Intelligence and Geospatial Intelligence.*
+**Agri-Geo-AI – Bringing Artificial Intelligence and Geospatial Intelligence to Agriculture.** 🌱
