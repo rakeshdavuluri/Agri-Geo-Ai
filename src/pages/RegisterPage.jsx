@@ -85,20 +85,20 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-between relative overflow-hidden font-sans">
+    <div className="min-h-screen agri-bg-canvas text-slate-900 flex flex-col justify-between relative overflow-hidden font-sans">
       
       {/* Background Glow Blobs */}
-      <div className="absolute top-1/4 left-10 w-96 h-96 bg-emerald-500/5 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute bottom-10 right-10 w-96 h-96 bg-teal-500/5 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute top-1/4 left-10 w-96 h-96 bg-paddy-500/8 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute bottom-10 right-10 w-96 h-96 bg-amber-500/5 rounded-full blur-3xl pointer-events-none" />
 
       {/* Header */}
       <header className="p-6 relative z-10 flex items-center justify-between max-w-7xl mx-auto w-full">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-500 flex items-center justify-center shadow-md border border-emerald-400/20">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-[#14532d] to-paddy-500 flex items-center justify-center shadow-md border border-paddy-400/20">
             <Sprout className="w-6 h-6 text-white stroke-[2.5]" />
           </div>
           <div>
-            <h1 className="text-xl font-bold tracking-tight bg-gradient-to-r from-emerald-700 via-teal-700 to-emerald-600 bg-clip-text text-transparent">
+            <h1 className="text-xl font-extrabold tracking-tight bg-gradient-to-r from-[#14532d] via-paddy-700 to-paddy-600 bg-clip-text text-transparent">
               Agri Geo AI
             </h1>
             <p className="text-xs text-slate-500">Paddy Crop Registration Portal</p>
@@ -107,7 +107,7 @@ export default function RegisterPage() {
 
         <button
           onClick={() => navigate('/')}
-          className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 transition-all shadow-sm cursor-pointer"
+          className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 bg-white hover:bg-earth-50 border border-earth-200 transition-all shadow-sm cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>Back to Login</span>
@@ -120,14 +120,14 @@ export default function RegisterPage() {
           
           <div className="text-center space-y-1.5">
             <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
-              Farmer & Paddy Field Registration
+              Farmer &amp; Paddy Field Registration
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
-              Create your farmer account and register your paddy plot to enroll in Sentinel-2 satellite & XGBoost stress monitoring.
+              Create your farmer account and register your paddy plot to enroll in Sentinel-2 satellite &amp; XGBoost stress monitoring.
             </p>
           </div>
 
-          <div className="p-6 sm:p-8 rounded-2xl bg-white border border-slate-200 shadow-xl space-y-6">
+          <div className="p-6 sm:p-8 rounded-2xl bg-white border border-[#dce4d5] shadow-agri-lg space-y-6">
             
             {/* Error Banner */}
             {error && (
@@ -364,7 +364,7 @@ export default function RegisterPage() {
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="w-full py-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-60 text-white font-bold text-sm shadow-md flex items-center justify-center gap-2 transition-all active:scale-[0.99] cursor-pointer"
+                className="w-full py-4 rounded-xl bg-gradient-to-r from-[#14532d] to-paddy-600 hover:from-paddy-800 hover:to-paddy-500 disabled:opacity-60 text-white font-bold text-sm shadow-md flex items-center justify-center gap-2 transition-all active:scale-[0.99] cursor-pointer"
               >
                 {isSubmitting ? (
                   <>

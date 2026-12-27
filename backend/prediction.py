@@ -3,8 +3,8 @@ import joblib
 import numpy as np
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-MODEL_PATH = os.path.join(BASE_DIR, "model.joblib")
-ENCODER_PATH = os.path.join(BASE_DIR, "label_encoder.joblib")
+MODEL_PATH = os.path.join(BASE_DIR, "model_v2.joblib")
+ENCODER_PATH = os.path.join(BASE_DIR, "label_encoder_v2.joblib")
 
 # Load trained model and encoder
 model = joblib.load(MODEL_PATH)

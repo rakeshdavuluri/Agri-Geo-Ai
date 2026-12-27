@@ -1,8 +1,38 @@
 import sqlite3
 import os
+import json
 import secrets
 from datetime import datetime, timedelta, timezone
 from werkzeug.security import generate_password_hash, check_password_hash
+
+
+def serialize_boundary_polygon(boundary_polygon):
+    """Serializes a GeoJSON polygon/coordinates payload into a JSON string for SQLite storage."""
+    if boundary_polygon is None or boundary_polygon == "":
+        return None
+    if isinstance(boundary_polygon, str):
+        try:
+            parsed = json.loads(boundary_polygon)
+            return json.dumps(parsed) if parsed else None
+        except Exception:
+            return None
+    if isinstance(boundary_polygon, (dict, list)):
+        return json.dumps(boundary_polygon) if boundary_polygon else None
+    return None
+
+
+def deserialize_boundary_polygon(raw_value):
+    """Parses a stored boundary_polygon JSON string into a Python dict/list or None."""
+    if not raw_value:
+        return None
+    if isinstance(raw_value, (dict, list)):
+        return raw_value
+    if isinstance(raw_value, str):
+        try:
+            return json.loads(raw_value)
+        except Exception:
+            return None
+    return None
 
 def get_db_path():
     return os.environ.get("DATABASE_PATH") or os.path.join(
@@ -68,15 +98,18 @@ def init_db():
             evi REAL DEFAULT 0.218,
             health_status TEXT DEFAULT 'Severe Stress',
             status_score INTEGER DEFAULT 35,
-            chlorophyll_index REAL DEFAULT 22.5
+            chlorophyll_index REAL DEFAULT 22.5,
+            boundary_polygon TEXT
         )
     """)
 
-    # 4. Backward-compatible Migration: Ensure user_id column exists on farms
+    # 4. Backward-compatible Migration: Ensure user_id and boundary_polygon columns exist on farms
     cursor.execute("PRAGMA table_info(farms)")
     columns = [row["name"] for row in cursor.fetchall()]
     if "user_id" not in columns:
         cursor.execute("ALTER TABLE farms ADD COLUMN user_id TEXT")
+    if "boundary_polygon" not in columns:
+        cursor.execute("ALTER TABLE farms ADD COLUMN boundary_polygon TEXT")
 
     # 5. Farm Monitoring History table for persisting satellite analysis & crop-monitoring
     cursor.execute("""
@@ -94,9 +127,29 @@ def init_db():
             confidence REAL,
             affected_area REAL,
             source TEXT,
+            acquisition_date TEXT,
+            scene_id TEXT,
+            cloud_cover REAL,
+            analysis_quality TEXT,
+            satellite_metadata TEXT,
+            weather_metadata TEXT,
+            prediction_metadata TEXT,
             FOREIGN KEY (farm_id) REFERENCES farms (id) ON DELETE CASCADE
         )
     """)
+    cursor.execute("PRAGMA table_info(farm_monitoring_history)")
+    history_columns = [row["name"] for row in cursor.fetchall()]
+    for col_name, col_type in (
+        ("acquisition_date", "TEXT"),
+        ("scene_id", "TEXT"),
+        ("cloud_cover", "REAL"),
+        ("analysis_quality", "TEXT"),
+        ("satellite_metadata", "TEXT"),
+        ("weather_metadata", "TEXT"),
+        ("prediction_metadata", "TEXT"),
+    ):
+        if col_name not in history_columns:
+            cursor.execute(f"ALTER TABLE farm_monitoring_history ADD COLUMN {col_name} {col_type}")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_history_farm_id ON farm_monitoring_history (farm_id, recorded_at ASC)")
 
     # 6. Seed initial demo farms if empty
@@ -428,14 +481,17 @@ def add_farm_for_user(farm_data, user_id):
     conn = get_db_connection()
     cursor = conn.cursor()
     farm_id = farm_data.get("id") or f"farm-{secrets.token_hex(6)}"
+    boundary_json = serialize_boundary_polygon(
+        farm_data.get("boundaryPolygon") or farm_data.get("boundary_polygon")
+    )
 
     cursor.execute("""
         INSERT INTO farms (
             id, user_id, farmer_name, farm_name, crop_type, crop_stage,
             latitude, longitude, area, email, phone, address,
             pincode, sowing_date, ndvi, ndwi, evi, health_status,
-            status_score, chlorophyll_index
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            status_score, chlorophyll_index, boundary_polygon
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         farm_id,
         user_id,
@@ -450,13 +506,14 @@ def add_farm_for_user(farm_data, user_id):
         farm_data.get("phone", ""),
         farm_data.get("address", "Paddy Farm Region"),
         farm_data.get("pincode", "500001"),
-        farm_data.get("sowingDate", datetime.now().strftime("%Y-%m-%d")),
+        farm_data.get("sowingDate") or farm_data.get("sowing_date") or datetime.now().strftime("%Y-%m-%d"),
         float(farm_data.get("ndvi", 0.75)),
         float(farm_data.get("ndwi", 0.55)),
         float(farm_data.get("evi", 0.65)),
         farm_data.get("healthStatus", "Healthy"),
         int(farm_data.get("statusScore", 85)),
-        float(farm_data.get("chlorophyllIndex", 40.0))
+        float(farm_data.get("chlorophyllIndex", 40.0)),
+        boundary_json
     ))
     conn.commit()
 
@@ -469,13 +526,24 @@ def add_farm_for_user(farm_data, user_id):
     return dict(row)
 
 
-def update_farm_location_for_user(user_id, latitude, longitude, location_name, farm_id=None):
+def update_farm_location_for_user(
+    user_id,
+    latitude,
+    longitude,
+    location_name,
+    farm_id=None,
+    boundary_polygon=None,
+    clear_boundary=False
+):
     """
-    Updates the farm latitude, longitude, and address strictly for the authenticated user's farm.
+    Updates the farm latitude, longitude, address, and optional boundary polygon
+    strictly for the authenticated user's farm.
     Returns dict: {"success": bool, "status_code": int, "error": str|None, "farm_id": str}
     """
     conn = get_db_connection()
     cursor = conn.cursor()
+    boundary_json = serialize_boundary_polygon(boundary_polygon)
+
     if farm_id:
         cursor.execute("SELECT user_id FROM farms WHERE id = ?", (farm_id,))
         row = cursor.fetchone()
@@ -486,11 +554,24 @@ def update_farm_location_for_user(user_id, latitude, longitude, location_name, f
             conn.close()
             return {"success": False, "status_code": 403, "error": "Access denied: you do not own this farm."}
 
-        cursor.execute("""
-            UPDATE farms
-            SET latitude = ?, longitude = ?, address = ?
-            WHERE id = ? AND user_id = ?
-        """, (latitude, longitude, location_name, farm_id, user_id))
+        if boundary_json is not None:
+            cursor.execute("""
+                UPDATE farms
+                SET latitude = ?, longitude = ?, address = ?, boundary_polygon = ?
+                WHERE id = ? AND user_id = ?
+            """, (latitude, longitude, location_name, boundary_json, farm_id, user_id))
+        elif clear_boundary:
+            cursor.execute("""
+                UPDATE farms
+                SET latitude = ?, longitude = ?, address = ?, boundary_polygon = NULL
+                WHERE id = ? AND user_id = ?
+            """, (latitude, longitude, location_name, farm_id, user_id))
+        else:
+            cursor.execute("""
+                UPDATE farms
+                SET latitude = ?, longitude = ?, address = ?
+                WHERE id = ? AND user_id = ?
+            """, (latitude, longitude, location_name, farm_id, user_id))
         conn.commit()
         conn.close()
         return {"success": True, "status_code": 200, "farm_id": farm_id}
@@ -499,18 +580,31 @@ def update_farm_location_for_user(user_id, latitude, longitude, location_name, f
         row = cursor.fetchone()
         if row:
             target_id = row["id"]
-            cursor.execute("""
-                UPDATE farms
-                SET latitude = ?, longitude = ?, address = ?
-                WHERE id = ? AND user_id = ?
-            """, (latitude, longitude, location_name, target_id, user_id))
+            if boundary_json is not None:
+                cursor.execute("""
+                    UPDATE farms
+                    SET latitude = ?, longitude = ?, address = ?, boundary_polygon = ?
+                    WHERE id = ? AND user_id = ?
+                """, (latitude, longitude, location_name, boundary_json, target_id, user_id))
+            elif clear_boundary:
+                cursor.execute("""
+                    UPDATE farms
+                    SET latitude = ?, longitude = ?, address = ?, boundary_polygon = NULL
+                    WHERE id = ? AND user_id = ?
+                """, (latitude, longitude, location_name, target_id, user_id))
+            else:
+                cursor.execute("""
+                    UPDATE farms
+                    SET latitude = ?, longitude = ?, address = ?
+                    WHERE id = ? AND user_id = ?
+                """, (latitude, longitude, location_name, target_id, user_id))
         else:
             target_id = f"farm-{secrets.token_hex(6)}"
             cursor.execute("""
                 INSERT INTO farms (
                     id, user_id, farmer_name, farm_name, crop_type, crop_stage,
-                    latitude, longitude, area, address
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    latitude, longitude, area, address, boundary_polygon
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 target_id,
                 user_id,
@@ -521,7 +615,8 @@ def update_farm_location_for_user(user_id, latitude, longitude, location_name, f
                 latitude,
                 longitude,
                 5.0,
-                location_name
+                location_name,
+                boundary_json
             ))
         conn.commit()
         conn.close()
@@ -544,7 +639,14 @@ def add_farm_history_record(
     confidence: float = 95.0,
     affected_area: float = 0.0,
     source: str = "Sentinel-2 Telemetry",
-    recorded_at: str = None
+    recorded_at: str = None,
+    acquisition_date: str = None,
+    scene_id: str = None,
+    cloud_cover: float = None,
+    analysis_quality: str = None,
+    satellite_metadata=None,
+    weather_metadata=None,
+    prediction_metadata=None
 ) -> dict:
     """
     Inserts a historical observation record for a farm into farm_monitoring_history.
@@ -555,12 +657,18 @@ def add_farm_history_record(
     if not recorded_at:
         recorded_at = datetime.now(timezone.utc).isoformat()
 
+    sat_json = serialize_boundary_polygon(satellite_metadata)
+    weather_json = serialize_boundary_polygon(weather_metadata)
+    pred_json = serialize_boundary_polygon(prediction_metadata)
+
     cursor.execute("""
         INSERT INTO farm_monitoring_history (
             id, farm_id, recorded_at, ndvi, ndwi, evi,
             temperature, humidity, rainfall, health_status,
-            confidence, affected_area, source
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            confidence, affected_area, source,
+            acquisition_date, scene_id, cloud_cover, analysis_quality,
+            satellite_metadata, weather_metadata, prediction_metadata
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         record_id, farm_id, recorded_at, float(ndvi), float(ndwi), float(evi),
         float(temperature) if temperature is not None else None,
@@ -569,13 +677,37 @@ def add_farm_history_record(
         health_status,
         float(confidence) if confidence is not None else None,
         float(affected_area) if affected_area is not None else None,
-        source
+        source,
+        acquisition_date,
+        scene_id,
+        float(cloud_cover) if cloud_cover is not None else None,
+        analysis_quality,
+        sat_json,
+        weather_json,
+        pred_json
     ))
     conn.commit()
     cursor.execute("SELECT * FROM farm_monitoring_history WHERE id = ?", (record_id,))
     row = cursor.fetchone()
     conn.close()
     return dict(row) if row else {}
+
+
+def get_latest_farm_history(farm_id: str) -> dict | None:
+    """
+    Fetches the single most recent monitoring observation for a farm.
+    """
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT * FROM farm_monitoring_history
+        WHERE farm_id = ?
+        ORDER BY recorded_at DESC, ROWID DESC
+        LIMIT 1
+    """, (farm_id,))
+    row = cursor.fetchone()
+    conn.close()
+    return dict(row) if row else None
 
 
 def get_farm_history(farm_id: str, limit: int = 30) -> list:
@@ -660,25 +792,36 @@ def add_farm(farm_data):
     return add_farm_for_user(farm_data, user_id)
 
 
-def update_farm_location(latitude, longitude, location_name, farm_id=None):
+def update_farm_location(latitude, longitude, location_name, farm_id=None, boundary_polygon=None, clear_boundary=False):
     """Legacy helper maintained for backward compatibility."""
     conn = get_db_connection()
     cursor = conn.cursor()
-    if farm_id:
-        cursor.execute("""
-            UPDATE farms
-            SET latitude = ?, longitude = ?, address = ?
-            WHERE id = ?
-        """, (latitude, longitude, location_name, farm_id))
-    else:
+    boundary_json = serialize_boundary_polygon(boundary_polygon)
+    target_id = farm_id
+    if not target_id:
         cursor.execute("SELECT id FROM farms ORDER BY ROWID ASC LIMIT 1")
         row = cursor.fetchone()
-        if row:
+        target_id = row["id"] if row else None
+
+    if target_id:
+        if boundary_json is not None:
+            cursor.execute("""
+                UPDATE farms
+                SET latitude = ?, longitude = ?, address = ?, boundary_polygon = ?
+                WHERE id = ?
+            """, (latitude, longitude, location_name, boundary_json, target_id))
+        elif clear_boundary:
+            cursor.execute("""
+                UPDATE farms
+                SET latitude = ?, longitude = ?, address = ?, boundary_polygon = NULL
+                WHERE id = ?
+            """, (latitude, longitude, location_name, target_id))
+        else:
             cursor.execute("""
                 UPDATE farms
                 SET latitude = ?, longitude = ?, address = ?
                 WHERE id = ?
-            """, (latitude, longitude, location_name, row["id"]))
+            """, (latitude, longitude, location_name, target_id))
     conn.commit()
     conn.close()
 

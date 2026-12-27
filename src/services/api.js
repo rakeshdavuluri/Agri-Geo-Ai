@@ -115,7 +115,7 @@ export const getCsrfTokenApi = async () => {
  * @returns {Promise} Axios response promise
  */
 export const getFarmAnalysis = async (params = {}) => {
-  return API.get("/farm-analysis", { params });
+  return API.get("/farm-analysis", { params, timeout: 60000 });
 };
 
 /**
@@ -171,6 +171,13 @@ export const getSatelliteMetadata = async (params = {}) => {
  */
 export const predictCropStress = async (payload) => {
   return API.post("/api/predict", payload);
+};
+
+/**
+ * Fetches trained XGBoost model metadata, feature_importances_, and evaluation metrics.
+ */
+export const getModelInfo = async () => {
+  return API.get("/api/predict");
 };
 
 /**

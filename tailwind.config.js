@@ -26,10 +26,23 @@ export default {
           500: '#f59e0b',
           600: '#d97706',
           700: '#b45309',
+        },
+        earth: {
+          50: '#faf9f5',
+          100: '#f3efe6',
+          200: '#e6dfd0',
+          300: '#d3c7b0',
+          600: '#786951',
+          700: '#5c4f3d',
+          800: '#42392c',
         }
       },
       fontFamily: {
-        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+        sans: ['"Plus Jakarta Sans"', 'Inter', 'system-ui', '-apple-system', 'sans-serif'],
+      },
+      boxShadow: {
+        'agri': '0 4px 20px -2px rgba(20, 83, 45, 0.06), 0 2px 8px -2px rgba(20, 83, 45, 0.04)',
+        'agri-lg': '0 12px 32px -4px rgba(20, 83, 45, 0.10), 0 4px 12px -2px rgba(20, 83, 45, 0.05)',
       }
     },
   },

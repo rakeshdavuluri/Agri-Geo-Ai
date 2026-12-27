@@ -15,6 +15,32 @@ import {
   Loader2
 } from 'lucide-react';
 
+const extractInitialPoints = (geojson) => {
+  if (!geojson) return [];
+  const geom = geojson.type === 'Feature' ? geojson.geometry : geojson;
+  if (geom?.type === 'Polygon' && Array.isArray(geom.coordinates?.[0])) {
+    const ring = geom.coordinates[0];
+    if (ring.length >= 4 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]) {
+      return ring.slice(0, -1).map(([lngVal, latVal]) => [latVal, lngVal]);
+    }
+    return ring.map(([lngVal, latVal]) => [latVal, lngVal]);
+  }
+  return [];
+};
+
+const pointsToGeoJsonPolygon = (points) => {
+  if (!Array.isArray(points) || points.length < 3) return null;
+  const ring = points.map(([latVal, lngVal]) => [
+    parseFloat(Number(lngVal).toFixed(6)),
+    parseFloat(Number(latVal).toFixed(6))
+  ]);
+  ring.push(ring[0]);
+  return {
+    type: 'Polygon',
+    coordinates: [ring]
+  };
+};
+
 export default function LocationPage() {
   const { currentFarm, updateLocation, fetchLiveFarmAnalysis } = useApp();
   const navigate = useNavigate();
@@ -22,6 +48,8 @@ export default function LocationPage() {
   const [lat, setLat] = useState(currentFarm?.location?.lat || 18.4386);
   const [lng, setLng] = useState(currentFarm?.location?.lng || 79.1288);
   const [address, setAddress] = useState(currentFarm?.location?.address || 'Karimnagar District, Telangana');
+  const [boundaryPoints, setBoundaryPoints] = useState(() => extractInitialPoints(currentFarm?.boundaryPolygon));
+  const [drawBoundaryMode, setDrawBoundaryMode] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -32,6 +60,26 @@ export default function LocationPage() {
     setLat(parseFloat(newLat.toFixed(5)));
     setLng(parseFloat(newLng.toFixed(5)));
     setErrorMsg(null);
+  };
+
+  const handleAddBoundaryPoint = (newLat, newLng) => {
+    const pt = [parseFloat(newLat.toFixed(6)), parseFloat(newLng.toFixed(6))];
+    setBoundaryPoints((prev) => {
+      const next = [...prev, pt];
+      if (next.length >= 3) {
+        const avgLat = next.reduce((acc, p) => acc + p[0], 0) / next.length;
+        const avgLng = next.reduce((acc, p) => acc + p[1], 0) / next.length;
+        setLat(parseFloat(avgLat.toFixed(5)));
+        setLng(parseFloat(avgLng.toFixed(5)));
+      }
+      return next;
+    });
+    setErrorMsg(null);
+  };
+
+  const handleClearBoundary = () => {
+    setBoundaryPoints([]);
+    setDrawBoundaryMode(false);
   };
 
   const handleSearch = async (e) => {
@@ -56,6 +104,8 @@ export default function LocationPage() {
         setLat(foundLat);
         setLng(foundLng);
         setAddress(foundName);
+        setBoundaryPoints([]);
+        setDrawBoundaryMode(false);
         setErrorMsg(null);
       } else {
         setErrorMsg(response?.data?.error || `Location "${query}" could not be found. Please try a different query or click on the map.`);
@@ -76,6 +126,8 @@ export default function LocationPage() {
           setLat(parseFloat(pos.coords.latitude.toFixed(5)));
           setLng(parseFloat(pos.coords.longitude.toFixed(5)));
           setAddress('Detected GPS Location');
+          setBoundaryPoints([]);
+          setDrawBoundaryMode(false);
         },
         () => {
           setErrorMsg('GPS location permission denied. You can click on the map to place the pin.');
@@ -111,11 +163,13 @@ export default function LocationPage() {
     setIsSaving(true);
 
     try {
+      const boundaryPolygon = pointsToGeoJsonPolygon(boundaryPoints);
       const payload = {
         latitude: numLat,
         longitude: numLng,
         locationName: address || 'Selected Farm Location',
-        farmId: currentFarm?.id
+        farmId: currentFarm?.id,
+        boundaryPolygon
       };
 
       const response = await saveFarmLocation(payload);
@@ -124,7 +178,7 @@ export default function LocationPage() {
         setSuccessMsg(response?.data?.message || 'Farm location saved successfully');
         
         // Update application state
-        updateLocation({ lat: numLat, lng: numLng, address: payload.locationName });
+        updateLocation({ lat: numLat, lng: numLng, address: payload.locationName, boundaryPolygon });
 
         if (typeof fetchLiveFarmAnalysis === 'function') {
           try {
@@ -148,24 +202,24 @@ export default function LocationPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-between font-sans">
+    <div className="min-h-screen agri-bg-canvas text-slate-900 flex flex-col justify-between font-sans">
       
       {/* Top Bar */}
-      <header className="p-4 sm:p-6 bg-white border-b border-slate-200 flex items-center justify-between shadow-sm">
+      <header className="p-4 sm:p-6 bg-white border-b border-[#dce4d5] flex flex-wrap items-center justify-between gap-3 shadow-xs">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-500 flex items-center justify-center shadow-md border border-emerald-400/20">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-[#14532d] to-paddy-500 flex items-center justify-center shadow-md border border-paddy-400/20">
             <Sprout className="w-6 h-6 text-white stroke-[2.5]" />
           </div>
           <div>
-            <h1 className="text-lg font-bold text-slate-900">Agri Geo AI - Farm Location Selector</h1>
-            <p className="text-xs text-slate-500">Capture Geolocation & Field Boundary Coordinates</p>
+            <h1 className="text-lg font-extrabold text-slate-900">Agri Geo AI - Farm Location Selector</h1>
+            <p className="text-xs text-slate-500">Capture Geolocation &amp; Field Boundary Coordinates</p>
           </div>
         </div>
 
         <button
           onClick={handleSaveAndProceed}
           disabled={isSaving}
-          className="flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold shadow-md transition-all cursor-pointer"
+          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#14532d] hover:bg-paddy-700 disabled:opacity-50 text-white text-xs font-bold shadow-md transition-all cursor-pointer"
         >
           {isSaving ? (
             <>
@@ -238,6 +292,8 @@ export default function LocationPage() {
                   setLat(10.6590); 
                   setLng(79.2014); 
                   setAddress('Thanjavur, Tamil Nadu, India'); 
+                  setBoundaryPoints([]);
+                  setDrawBoundaryMode(false);
                   setErrorMsg(null); 
                 }} 
                 className="hover:text-emerald-600 underline cursor-pointer"
@@ -252,6 +308,8 @@ export default function LocationPage() {
                   setLat(18.4386); 
                   setLng(79.1288); 
                   setAddress('Karimnagar, Telangana, India'); 
+                  setBoundaryPoints([]);
+                  setDrawBoundaryMode(false);
                   setErrorMsg(null); 
                 }} 
                 className="hover:text-emerald-600 underline cursor-pointer"
@@ -266,6 +324,8 @@ export default function LocationPage() {
                   setLat(29.7256); 
                   setLng(76.9107); 
                   setAddress('Karnal, Haryana, India'); 
+                  setBoundaryPoints([]);
+                  setDrawBoundaryMode(false);
                   setErrorMsg(null); 
                 }} 
                 className="hover:text-emerald-600 underline cursor-pointer"
@@ -280,6 +340,8 @@ export default function LocationPage() {
                   setLat(9.5758); 
                   setLng(77.6816); 
                   setAddress('Kalasalingam University, Krishnankoil, Tamil Nadu, India'); 
+                  setBoundaryPoints([]);
+                  setDrawBoundaryMode(false);
                   setErrorMsg(null); 
                 }} 
                 className="hover:text-emerald-600 underline cursor-pointer"
@@ -296,12 +358,47 @@ export default function LocationPage() {
           
           {/* Interactive Leaflet Map */}
           <div className="lg:col-span-8 space-y-2">
-            <div className="flex items-center justify-between text-xs text-slate-500 px-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 px-1">
               <span className="font-semibold text-slate-700 flex items-center gap-1.5">
                 <Globe className="w-4 h-4 text-emerald-600" />
                 Interactive Paddy Field Location Map
               </span>
-              <span>Click anywhere on map to reposition farm coordinates marker</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDrawBoundaryMode((prev) => !prev)}
+                  className={`px-2.5 py-1 rounded-lg font-semibold border transition-all cursor-pointer ${
+                    drawBoundaryMode
+                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                      : 'bg-white text-emerald-700 border-emerald-300 hover:bg-emerald-50'
+                  }`}
+                >
+                  {drawBoundaryMode ? 'Finish Drawing Boundary' : 'Draw Farm Boundary'}
+                </button>
+                {boundaryPoints.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setBoundaryPoints((prev) => prev.slice(0, -1))}
+                      className="px-2 py-1 rounded-lg bg-white text-slate-700 border border-slate-300 hover:bg-slate-100 font-medium cursor-pointer"
+                    >
+                      Undo Point
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleClearBoundary}
+                      className="px-2 py-1 rounded-lg bg-white text-rose-600 border border-rose-200 hover:bg-rose-50 font-medium cursor-pointer"
+                    >
+                      Clear Boundary
+                    </button>
+                  </>
+                )}
+                <span className="hidden sm:inline">
+                  {drawBoundaryMode
+                    ? `Click field corners on map (${boundaryPoints.length} points)`
+                    : 'Click map to place farm pin'}
+                </span>
+              </div>
             </div>
 
             <FarmHealthMap
@@ -309,6 +406,9 @@ export default function LocationPage() {
               lng={typeof lng === 'number' && !isNaN(lng) ? lng : 79.1288}
               interactive={true}
               onSelectLocation={handleSelectLocation}
+              drawMode={drawBoundaryMode}
+              boundaryPoints={boundaryPoints}
+              onAddBoundaryPoint={handleAddBoundaryPoint}
               farmName={currentFarm?.farmName || 'Paddy Plot'}
             />
           </div>
@@ -392,24 +492,36 @@ export default function LocationPage() {
                 </div>
               )}
 
-              {/* Default Location Status Badge */}
+              {/* Boundary & Location Status Badge */}
               {!errorMsg && !successMsg && (
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 space-y-1">
-                  <div className="flex items-center gap-1.5 font-bold">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span>Location Coordinates Validated</span>
+                boundaryPoints.length >= 3 ? (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 space-y-1">
+                    <div className="flex items-center gap-1.5 font-bold">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                      <span>Exact Farm Boundary Polygon Ready ({boundaryPoints.length} vertices)</span>
+                    </div>
+                    <p className="text-[11px] opacity-90">
+                      Sentinel-2 NDVI, NDWI, and EVI will be masked strictly to pixels inside your drawn boundary.
+                    </p>
                   </div>
-                  <p className="text-[11px] opacity-90">
-                    Sentinel-2 satellite grid block matched. Topography: Delta Lowland Paddy Soil.
-                  </p>
-                </div>
+                ) : (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
+                    <div className="flex items-center gap-1.5 font-bold">
+                      <AlertTriangle className="w-4 h-4 text-amber-600" />
+                      <span>GPS Point Only (Approximate Boundary)</span>
+                    </div>
+                    <p className="text-[11px] opacity-90">
+                      A GPS point and acreage cannot capture exact parcel edges. Use <strong>Draw Farm Boundary</strong> to trace your field corners for exact Sentinel-2 pixel masking.
+                    </p>
+                  </div>
+                )
               )}
 
               {/* Confirm Button */}
               <button
                 onClick={handleSaveAndProceed}
                 disabled={isSaving}
-                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-xs shadow-md flex items-center justify-center gap-2 transition-all cursor-pointer"
+                className="w-full py-3 rounded-xl bg-[#14532d] hover:bg-paddy-700 disabled:opacity-50 text-white font-bold text-xs shadow-md flex items-center justify-center gap-2 transition-all cursor-pointer"
               >
                 {isSaving ? (
                   <>

@@ -9,7 +9,7 @@ from rasterio.enums import Resampling
 
 # Output file path
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-OUTPUT_FILE = os.path.join(BASE_DIR, "sentinel_training_data.csv")
+OUTPUT_FILE = os.path.join(BASE_DIR, "sentinel_training_data_v2.csv")
 
 # 4 Target agricultural regions covering diverse crop health conditions
 REGIONS = [
@@ -62,6 +62,21 @@ def assign_stress_label(ndvi, ndwi, evi):
         return "Severe"
 
 
+def generate_synthetic_rainfall(rng):
+    """
+    Generates reproducible zero-inflated Gamma synthetic rainfall (0.0 - 60.0 mm)
+    globally and independently of stress labels, NDVI, NDWI, EVI, and regional base_rain.
+    """
+    p_dry = 0.40
+    mean_wet_mm = 12.0
+
+    if rng.random() < p_dry:
+        return 0.0
+
+    wet_mm = float(rng.gamma(shape=1.6, scale=mean_wet_mm / 1.6))
+    return round(float(np.clip(wet_mm, 0.5, 60.0)), 1)
+
+
 def read_scene_raster_grids(item):
     """
     Downloads signed band subwindows from a Sentinel-2 L2A scene in a single batch pass.
@@ -106,6 +121,7 @@ def generate_dataset(target_per_class=50):
     print("=" * 65)
 
     catalog = Client.open("https://planetarycomputer.microsoft.com/api/stac/v1")
+    rng = np.random.default_rng(42)
 
     dataset_rows = []
     class_counts = {"Healthy": 0, "Moderate": 0, "Stress": 0, "Severe": 0}
@@ -210,17 +226,8 @@ def generate_dataset(target_per_class=50):
                     temp_jitter = (pos_seed % 7 - 3) * 0.4
                     temp = round(float(np.clip(reg["base_temp"] + temp_jitter, 22.0, 37.5)), 1)
 
-                    # Rainfall: Ensure realistic 0.0 mm dry days for stress & dry conditions
-                    if stress == "Healthy":
-                        rain = round(float(10.0 + (pos_seed % 35)), 1)
-                    elif stress == "Moderate":
-                        rain = round(float(max(0.0, 2.0 + (pos_seed % 18) - 4.0)), 1)
-                    elif stress == "Stress":
-                        # High percentage of zero-rain dry days
-                        rain = 0.0 if pos_seed % 3 != 0 else round(float((pos_seed % 5) * 0.8), 1)
-                    else:  # Severe
-                        # Severe drought / zero rain
-                        rain = 0.0 if pos_seed % 4 != 0 else round(float((pos_seed % 4) * 0.5), 1)
+                    # Rainfall: Global zero-inflated Gamma synthetic rainfall independent of stress label & spectral indices
+                    rain = generate_synthetic_rainfall(rng)
 
                     dataset_rows.append({
                         "NDVI": val_ndvi,

@@ -8,116 +8,369 @@ from models.farm_model import (
     add_farm_for_user,
     update_farm_location_for_user,
     get_farm_history,
+    get_latest_farm_history,
     get_farm_history_for_user,
-    save_farm_metrics
+    save_farm_metrics,
+    deserialize_boundary_polygon
 )
+from recommendation import generate_recommendation, normalize_recommendations
 from utils.auth import require_auth
 
 
 farm_bp = Blueprint("farm", __name__)
 
+# Documented spectral display thresholds aligned with the backend label definitions
+# in generate_training_dataset.py (assign_stress_label) and satellite.py (NDVI < 0.40).
+# Assumption: These are project-defined Sentinel-2 L2A display thresholds, not site-calibrated
+# field ground-truth limits for a specific paddy cultivar or soil type.
+INDEX_THRESHOLDS = {
+    "NDVI": {
+        "healthyMin": 0.58,
+        "moderateMin": 0.40,
+        "stressMin": 0.22,
+        "healthyRangeLabel": ">= 0.58",
+        "source": "assign_stress_label & satellite.py (< 0.40 affected cutoff)",
+    },
+    "NDWI": {
+        "healthyMin": 0.12,
+        "moderateMin": 0.00,
+        "stressMin": -0.10,
+        "healthyRangeLabel": ">= 0.12",
+        "source": "assign_stress_label",
+    },
+    "EVI": {
+        "healthyMin": 0.35,
+        "moderateMin": 0.20,
+        "healthyRangeLabel": ">= 0.35",
+        "source": "assign_stress_label (healthy EVI >= 0.35)",
+    },
+}
+
+
+def classify_index_statuses(ndvi, ndwi, evi):
+    """Returns consistent NDVI, NDWI, and EVI display status strings."""
+    if ndvi is None:
+        ndvi_status = "Unavailable"
+    elif ndvi >= INDEX_THRESHOLDS["NDVI"]["healthyMin"]:
+        ndvi_status = "Healthy Canopy"
+    elif ndvi >= INDEX_THRESHOLDS["NDVI"]["moderateMin"]:
+        ndvi_status = "Moderate Canopy"
+    else:
+        ndvi_status = "Critical Vegetation Stress"
+
+    if ndwi is None:
+        ndwi_status = "Unavailable"
+    elif ndwi >= INDEX_THRESHOLDS["NDWI"]["healthyMin"]:
+        ndwi_status = "Adequate Hydration"
+    elif ndwi >= INDEX_THRESHOLDS["NDWI"]["moderateMin"]:
+        ndwi_status = "Moderate Moisture"
+    else:
+        ndwi_status = "Moisture Deficit"
+
+    if evi is None:
+        evi_status = "Unavailable"
+    elif evi >= INDEX_THRESHOLDS["EVI"]["healthyMin"]:
+        evi_status = "High Biomass Density"
+    elif evi >= INDEX_THRESHOLDS["EVI"]["moderateMin"]:
+        evi_status = "Moderate Biomass"
+    else:
+        evi_status = "Low Biomass Density"
+
+    return {
+        "ndviStatus": ndvi_status,
+        "ndwiStatus": ndwi_status,
+        "eviStatus": evi_status,
+    }
+
+
+def _build_trend_data(raw_history):
+    """
+    Formats persisted monitoring records for the temporal chart.
+    Prefers acquisition_date when available, falls back to recorded_at, and appends
+    observation time when multiple records fall on the same primary date.
+    """
+    if not raw_history:
+        return []
+
+    parsed_entries = []
+    date_counts = {}
+    for item in raw_history:
+        acq_raw = item.get("acquisition_date")
+        acq_norm = str(acq_raw).strip()[:10] if acq_raw else None
+        rec_raw = item.get("recorded_at")
+        rec_dt = None
+        if rec_raw:
+            try:
+                rec_dt = datetime.fromisoformat(str(rec_raw).replace("Z", "+00:00"))
+            except Exception:
+                rec_dt = None
+
+        primary_date = acq_norm or (rec_dt.strftime("%Y-%m-%d") if rec_dt else None)
+        if primary_date:
+            date_counts[primary_date] = date_counts.get(primary_date, 0) + 1
+
+        parsed_entries.append((item, acq_norm, rec_dt, primary_date))
+
+    trend_data = []
+    for idx, (item, acq_norm, rec_dt, primary_date) in enumerate(parsed_entries):
+        base_label = None
+        if primary_date:
+            try:
+                base_label = datetime.strptime(primary_date, "%Y-%m-%d").strftime("%b %d")
+            except ValueError:
+                base_label = primary_date
+
+        if base_label and date_counts.get(primary_date, 0) > 1 and rec_dt is not None:
+            day_label = f"{base_label} {rec_dt.strftime('%H:%M:%S')}"
+        elif base_label:
+            day_label = base_label
+        else:
+            day_label = f"Obs {idx + 1}"
+
+        trend_data.append({
+            "day": day_label,
+            "date": item.get("recorded_at"),
+            "recordedAt": item.get("recorded_at"),
+            "acquisitionDate": acq_norm,
+            "source": item.get("source"),
+            "ndvi": item["ndvi"],
+            "ndwi": item["ndwi"],
+            "evi": item["evi"],
+            "baselineNDVI": INDEX_THRESHOLDS["NDVI"]["healthyMin"],
+            "temperature": item.get("temperature"),
+            "rainfall": item.get("rainfall"),
+            "status": item.get("health_status"),
+        })
+    return trend_data
+
 
 def format_farm_response(row):
     """
-    Formats a database row into the rich farm object expected by frontend / mockData.js.
+    Formats a database row into the farm response object using persisted monitoring
+    data and avoiding fabricated fallback values when telemetry is unavailable.
     """
     farm_id = row["id"]
-    status = row["health_status"] or "Healthy"
-    ndvi = row["ndvi"] if row["ndvi"] is not None else 0.75
-    ndwi = row["ndwi"] if row["ndwi"] is not None else 0.55
-    evi = row["evi"] if row["evi"] is not None else 0.65
+    latest_hist = get_latest_farm_history(farm_id)
+    raw_history = get_farm_history(farm_id, limit=30)
 
-    # AI prediction derived from status & metrics
-    is_severe = "severe" in status.lower()
-    is_moderate = "moderate" in status.lower()
+    saved_sat_meta = deserialize_boundary_polygon(latest_hist.get("satellite_metadata")) if latest_hist else None
+    saved_weather_meta = deserialize_boundary_polygon(latest_hist.get("weather_metadata")) if latest_hist else None
+    saved_pred_meta = deserialize_boundary_polygon(latest_hist.get("prediction_metadata")) if latest_hist else None
+
+    boundary_polygon = deserialize_boundary_polygon(
+        row["boundary_polygon"] if "boundary_polygon" in row.keys() else None
+    ) if hasattr(row, "keys") else None
+
+    status = row["health_status"] or (latest_hist.get("health_status") if latest_hist else None) or "Unknown"
+    ndvi = row["ndvi"] if row["ndvi"] is not None else (latest_hist.get("ndvi") if latest_hist else None)
+    ndwi = row["ndwi"] if row["ndwi"] is not None else (latest_hist.get("ndwi") if latest_hist else None)
+    evi = row["evi"] if row["evi"] is not None else (latest_hist.get("evi") if latest_hist else None)
+
+    norm_status = str(status).strip().lower()
+    is_severe = "severe" in norm_status
+    is_moderate = (not is_severe) and ("moderate" in norm_status)
+    is_stress = (not is_severe) and (not is_moderate) and ("stress" in norm_status)
+    is_healthy = (not is_severe) and (not is_moderate) and (not is_stress) and ("healthy" in norm_status)
 
     if is_severe:
-        confidence = 96.87
-        affected_area = 45.0
-        risk_level = "High Risk"
-        stress_type = "Severe Vegetation Stress"
+        ai_status = "Severe"
         stress_category = "Severe Stress"
-        recommendations = [
-            {
-                "id": f"rec-{farm_id}-1",
-                "title": "Immediate Field Inspection Required",
-                "priority": "High",
-                "category": "Crop Health",
-                "description": "Severe crop stress detected. Inspect field conditions and take corrective action.",
-                "timeframe": "Immediate",
-                "icon": "alert-triangle"
-            },
-            {
-                "id": f"rec-{farm_id}-2",
-                "title": "Review Irrigation Conditions",
-                "priority": "High",
-                "category": "Water Stress",
-                "description": "Check water supply and possible environmental stress factors.",
-                "timeframe": "Immediate",
-                "icon": "droplets"
-            }
-        ]
+        default_stress_type = "Severe Vegetation Stress"
+        default_risk_level = "High Risk"
+    elif is_stress:
+        ai_status = "Stress"
+        stress_category = "Stress"
+        default_stress_type = "Active Crop Moisture & Canopy Stress"
+        default_risk_level = "High Risk"
     elif is_moderate:
-        confidence = 94.2
-        affected_area = 18.5
-        risk_level = "Medium Risk"
-        stress_type = "Moderate Vegetation & Water Stress"
+        ai_status = "Moderate"
         stress_category = "Moderate Stress"
-        recommendations = [
-            {
-                "id": f"rec-{farm_id}-1",
-                "title": "Check Water Availability",
-                "priority": "High",
-                "category": "NDWI Water Stress",
-                "description": "Moderate crop stress detected. Verify irrigation and soil moisture conditions.",
-                "timeframe": "Within 48 hours",
-                "icon": "droplets"
-            }
-        ]
-    else:
-        confidence = 97.8
-        affected_area = 2.5
-        risk_level = "Low Risk"
-        stress_type = "Optimal Vegetative Canopy & Water Balance"
+        default_stress_type = "Moderate Vegetative Canopy & Water Stress"
+        default_risk_level = "Medium Risk"
+    elif is_healthy:
+        ai_status = "Healthy"
         stress_category = "Healthy"
-        recommendations = [
+        default_stress_type = "Optimal Crop Growth & Canopy Density"
+        default_risk_level = "Low Risk"
+    else:
+        ai_status = status
+        stress_category = status
+        default_stress_type = "Monitoring Pending"
+        default_risk_level = "Unknown"
+
+    if isinstance(saved_pred_meta, dict) and saved_pred_meta.get("status"):
+        ai_status = saved_pred_meta.get("status")
+        confidence = saved_pred_meta.get("confidence")
+        affected_area = saved_pred_meta.get("affectedAreaPercentage")
+        risk_level = saved_pred_meta.get("riskLevel") or default_risk_level
+        stress_type = saved_pred_meta.get("stressType") or default_stress_type
+        diagnostic_summary = saved_pred_meta.get("diagnosticSummary")
+        features_used = saved_pred_meta.get("featuresUsed")
+    else:
+        confidence = latest_hist.get("confidence") if latest_hist else None
+        affected_area = latest_hist.get("affected_area") if latest_hist else None
+        risk_level = default_risk_level
+        stress_type = default_stress_type
+        diagnostic_summary = (
+            f"XGBoost evaluated Sentinel-2 NDVI ({ndvi}), NDWI ({ndwi}), EVI ({evi}) "
+            f"and weather parameters. {stress_type} diagnosed."
+            if ndvi is not None and ndwi is not None and evi is not None
+            else "Monitoring data pending live satellite and weather analysis."
+        )
+        features_used = (
             {
-                "id": f"rec-{farm_id}-1",
-                "title": "Maintain Current Water & Nutrient Schedule",
-                "priority": "Low",
-                "category": "Crop Health",
-                "description": "Field conditions are optimal. Continue standard management practices.",
-                "timeframe": "Ongoing",
-                "icon": "shield-check"
+                "NDVI": ndvi,
+                "NDWI": ndwi,
+                "EVI": evi,
+                "Temperature": latest_hist.get("temperature") if latest_hist else None,
+                "Rainfall": latest_hist.get("rainfall") if latest_hist else None,
             }
-        ]
+            if ndvi is not None and ndwi is not None and evi is not None
+            else None
+        )
+
+    # Restore persisted satellite metadata without forcing a live download
+    if isinstance(saved_sat_meta, dict):
+        cleaned_sat_meta = {
+            k: v
+            for k, v in saved_sat_meta.items()
+            if k not in (
+                "sowingDate",
+                "isPrePlantingImagery",
+                "isSuitableForCurrentCrop",
+                "isHistoricalObservation",
+                "imageryCycleStatus",
+                "imageryCycleNote",
+                "prePlantingAffectedAreaPercentage",
+            )
+        }
+        satellite_data = {
+            **cleaned_sat_meta,
+            "acquisitionDate": cleaned_sat_meta.get("acquisitionDate") or (latest_hist.get("acquisition_date") if latest_hist else None),
+            "sceneId": cleaned_sat_meta.get("sceneId") or (latest_hist.get("scene_id") if latest_hist else None),
+            "cloudCover": cleaned_sat_meta.get("cloudCover") if cleaned_sat_meta.get("cloudCover") is not None else (latest_hist.get("cloud_cover") if latest_hist else None),
+        }
+    elif latest_hist:
+        hist_source = latest_hist.get("source") or ""
+        hist_quality = latest_hist.get("analysis_quality")
+        is_fallback = ("fallback" in hist_source.lower()) or (hist_quality == "SATELLITE_UNAVAILABLE")
+        is_initial_baseline = "initial" in hist_source.lower() or "baseline initialization" in hist_source.lower()
+        satellite_data = {
+            "satellite": "Sentinel-2",
+            "collection": "sentinel-2-l2a",
+            "sceneId": latest_hist.get("scene_id"),
+            "acquisitionDate": latest_hist.get("acquisition_date"),
+            "cloudCover": latest_hist.get("cloud_cover"),
+            "latitude": row["latitude"],
+            "longitude": row["longitude"],
+            "dataSource": hist_source or "Persisted Monitoring Record",
+            "affectedAreaPercentage": affected_area,
+            "boundaryMode": "EXACT_FARM_POLYGON" if boundary_polygon else "APPROXIMATE_POINT_BUFFER",
+            "isApproximateBoundary": not bool(boundary_polygon),
+            "isFallback": is_fallback,
+            "dataAvailable": (not is_fallback) and (not is_initial_baseline),
+            "analysisQuality": "SATELLITE_UNAVAILABLE" if is_fallback else "LIVE_SENTINEL_2",
+        }
+    else:
+        satellite_data = None
+
+    sat_is_fallback = bool(satellite_data.get("isFallback")) if satellite_data else False
+    sat_data_available = bool(satellite_data.get("dataAvailable")) if satellite_data else False
+    sat_analysis_quality = "SATELLITE_UNAVAILABLE" if sat_is_fallback else ("LIVE_SENTINEL_2" if sat_data_available else None)
+    if isinstance(satellite_data, dict):
+        satellite_data["analysisQuality"] = sat_analysis_quality or satellite_data.get("analysisQuality")
+
+    if diagnostic_summary and str(diagnostic_summary).startswith("Historical Stress Observation"):
+        temp_val = features_used.get("Temperature") if isinstance(features_used, dict) else None
+        rain_val = features_used.get("Rainfall") if isinstance(features_used, dict) else None
+        if ndvi is not None and ndwi is not None and evi is not None and temp_val is not None and rain_val is not None:
+            diagnostic_summary = (
+                f"XGBoost evaluated Sentinel-2 NDVI ({ndvi}), NDWI ({ndwi}), EVI ({evi}), "
+                f"Temperature ({temp_val}°C), and Rainfall ({rain_val}mm). {stress_type} diagnosed."
+            )
+        elif ndvi is not None and ndwi is not None and evi is not None:
+            diagnostic_summary = (
+                f"XGBoost evaluated Sentinel-2 NDVI ({ndvi}), NDWI ({ndwi}), EVI ({evi}) "
+                f"and weather parameters. {stress_type} diagnosed."
+            )
+
+    # Restore persisted weather telemetry or return honest unavailable state
+    if isinstance(saved_weather_meta, dict) and saved_weather_meta.get("temperature") is not None:
+        weather_data = {
+            **saved_weather_meta,
+            "isAvailable": True,
+        }
+    elif latest_hist and (
+        latest_hist.get("temperature") is not None
+        or latest_hist.get("humidity") is not None
+        or latest_hist.get("rainfall") is not None
+    ):
+        weather_data = {
+            "temperature": latest_hist.get("temperature"),
+            "temperatureUnit": "°C",
+            "humidity": latest_hist.get("humidity"),
+            "rainfall": latest_hist.get("rainfall"),
+            "rainfallUnit": "mm",
+            "windSpeed": None,
+            "source": "Persisted Monitoring Telemetry",
+            "forecast": [],
+            "isAvailable": True,
+        }
+    else:
+        weather_data = {
+            "temperature": None,
+            "temperatureUnit": "°C",
+            "humidity": None,
+            "rainfall": None,
+            "rainfallUnit": "mm",
+            "windSpeed": None,
+            "source": "Unavailable",
+            "forecast": [],
+            "isAvailable": False,
+        }
+
+    persisted_recs = (
+        saved_pred_meta.get("aiRecommendations")
+        if isinstance(saved_pred_meta, dict)
+        else None
+    )
+    persisted_rec_meta = (
+        saved_pred_meta.get("recommendationMetadata")
+        if isinstance(saved_pred_meta, dict) and isinstance(saved_pred_meta.get("recommendationMetadata"), dict)
+        else None
+    )
+    has_legacy_preplanting_fallback = bool(
+        isinstance(persisted_recs, list)
+        and any(isinstance(r, dict) and r.get("category") == "Historical Baseline" for r in persisted_recs)
+        and (persisted_rec_meta or {}).get("source") != "gemini"
+    )
+    if isinstance(persisted_recs, list) and len(persisted_recs) > 0 and not has_legacy_preplanting_fallback:
+        recommendations = normalize_recommendations(
+            persisted_recs,
+            status=ai_status,
+            id_prefix=f"rec-{farm_id}",
+        )
+    else:
+        acq_for_rec = satellite_data.get("acquisitionDate") if isinstance(satellite_data, dict) else None
+        raw_recs = generate_recommendation({
+            "status": ai_status,
+            "isFallback": sat_is_fallback,
+            "analysisQuality": sat_analysis_quality,
+            "acquisitionDate": acq_for_rec,
+        })
+        recommendations = normalize_recommendations(
+            raw_recs,
+            status=ai_status,
+            id_prefix=f"rec-{farm_id}",
+        )
+
+    detected_date = None
+    if latest_hist and latest_hist.get("recorded_at"):
+        detected_date = str(latest_hist["recorded_at"])[:10]
 
     # Load dynamic historical monitoring records for this farm from SQLite
-    raw_history = get_farm_history(farm_id, limit=30)
-    if raw_history:
-        trend_data = []
-        for idx, item in enumerate(raw_history):
-            try:
-                dt = datetime.fromisoformat(item["recorded_at"].replace("Z", "+00:00"))
-                day_label = dt.strftime("%b %d")
-            except Exception:
-                day_label = f"Day {idx * 10 + 10}"
-
-            trend_data.append({
-                "day": day_label,
-                "date": item["recorded_at"],
-                "ndvi": item["ndvi"],
-                "ndwi": item["ndwi"],
-                "evi": item["evi"],
-                "baselineNDVI": 0.75,
-                "temperature": item.get("temperature"),
-                "rainfall": item.get("rainfall"),
-                "status": item.get("health_status")
-            })
-    else:
-        trend_data = [
-            {"day": "Current", "ndvi": ndvi, "ndwi": ndwi, "evi": evi, "baselineNDVI": 0.75}
-        ]
+    trend_data = _build_trend_data(raw_history)
+    index_statuses = classify_index_statuses(ndvi, ndwi, evi)
 
     return {
         "id": row["id"],
@@ -127,7 +380,6 @@ def format_farm_response(row):
         "farmName": row["farm_name"],
         "cropType": row["crop_type"],
         "cropStage": row["crop_stage"],
-        "sowingDate": row["sowing_date"],
         "fieldSizeAcres": row["area"],
         "area": row["area"],
         "location": {
@@ -136,44 +388,39 @@ def format_farm_response(row):
             "lng": row["longitude"],
             "pincode": row["pincode"]
         },
+        "boundaryPolygon": boundary_polygon,
         "cropHealth": {
             "status": status,
             "statusScore": row["status_score"],
             "ndvi": ndvi,
-            "ndviStatus": "Optimal Vegetation" if ndvi >= 0.7 else "Critical Vegetation Stress" if ndvi < 0.3 else "Moderate Canopy",
+            "ndviStatus": index_statuses["ndviStatus"],
             "ndwi": ndwi,
-            "ndwiStatus": "Excellent Hydration" if ndwi >= 0.4 else "Severe Moisture Deficit" if ndwi < 0.1 else "Moderate Moisture",
+            "ndwiStatus": index_statuses["ndwiStatus"],
             "evi": evi,
-            "eviStatus": "High Biomass Density" if evi >= 0.5 else "Low Biomass Density",
-            "chlorophyllIndex": row["chlorophyll_index"]
+            "eviStatus": index_statuses["eviStatus"],
+            "chlorophyllIndex": row["chlorophyll_index"],
+            "affectedAreaPercentage": affected_area,
+            "isFallback": sat_is_fallback,
+            "dataAvailable": sat_data_available,
+            "analysisQuality": sat_analysis_quality,
         },
-        "weather": {
-            "temperature": 24.3,
-            "temperatureUnit": "°C",
-            "humidity": 86,
-            "rainfall": 0,
-            "rainfallUnit": "mm",
-            "windSpeed": 4.9,
-            "forecast": [
-                {"day": "Today", "temp": 24.3, "humidity": 86, "rainProb": "10%"},
-                {"day": "Tomorrow", "temp": 26.5, "humidity": 80, "rainProb": "20%"},
-                {"day": "Wed", "temp": 28.0, "humidity": 75, "rainProb": "45%"},
-                {"day": "Thu", "temp": 29.2, "humidity": 70, "rainProb": "15%"},
-                {"day": "Fri", "temp": 27.8, "humidity": 78, "rainProb": "60%"}
-            ]
-        },
+        "satelliteData": satellite_data,
+        "weather": weather_data,
         "aiPrediction": {
             "modelName": "XGBoost Crop Stress Classification",
-            "status": "Severe" if is_severe else "Moderate" if is_moderate else "Healthy",
+            "status": ai_status,
             "stressCategory": stress_category,
             "stressType": stress_type,
             "confidence": confidence,
             "affectedAreaPercentage": affected_area,
             "riskLevel": risk_level,
-            "detectedDate": "2026-10-03",
-            "diagnosticSummary": f"XGBoost evaluated Sentinel-2 NDVI ({ndvi}), NDWI ({ndwi}), EVI ({evi}) and weather parameters. {stress_type} detected in paddy field."
+            "detectedDate": detected_date,
+            "analysisQuality": sat_analysis_quality,
+            "featuresUsed": features_used,
+            "diagnosticSummary": diagnostic_summary
         },
         "aiRecommendations": recommendations,
+        "recommendationMetadata": persisted_rec_meta,
         "trendData": trend_data
     }
 
@@ -261,6 +508,11 @@ def update_location_api():
     lon = data.get("longitude")
     loc_name = data.get("locationName") or data.get("address") or "Selected Farm Location"
     farm_id = data.get("farmId") or data.get("id")
+    boundary_polygon = data.get("boundaryPolygon") if "boundaryPolygon" in data else data.get("boundary_polygon")
+    clear_boundary = (
+        ("boundaryPolygon" in data and data.get("boundaryPolygon") is None)
+        or ("boundary_polygon" in data and data.get("boundary_polygon") is None)
+    )
 
     if lat is None or lon is None:
         return jsonify({"success": False, "error": "Latitude and longitude are required"}), 400
@@ -274,7 +526,22 @@ def update_location_api():
     if not (-90.0 <= lat <= 90.0) or not (-180.0 <= lon <= 180.0):
         return jsonify({"success": False, "error": "Coordinates out of bounds"}), 400
 
-    result = update_farm_location_for_user(current_user_id, lat, lon, loc_name, farm_id=farm_id)
+    if boundary_polygon is not None:
+        from satellite import parse_boundary_geometry
+        try:
+            parse_boundary_geometry(boundary_polygon)
+        except ValueError as ve:
+            return jsonify({"success": False, "error": f"Invalid boundaryPolygon: {ve}"}), 400
+
+    result = update_farm_location_for_user(
+        current_user_id,
+        lat,
+        lon,
+        loc_name,
+        farm_id=farm_id,
+        boundary_polygon=boundary_polygon,
+        clear_boundary=clear_boundary
+    )
     if isinstance(result, dict) and not result.get("success"):
         return jsonify({
             "success": False,
@@ -289,6 +556,7 @@ def update_location_api():
         "latitude": lat,
         "longitude": lon,
         "locationName": loc_name,
+        "boundaryPolygon": boundary_polygon,
         "message": "Farm location saved successfully"
     }), 200
 

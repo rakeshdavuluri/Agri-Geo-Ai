@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
+import { INDEX_THRESHOLDS } from '../data/mockData';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -19,13 +20,33 @@ export default function HealthIndicesChart() {
   const { currentFarm } = useApp();
   const [activeChart, setActiveChart] = useState('all'); // 'all' | 'ndvi' | 'ndwi' | 'evi'
 
-  const data = currentFarm?.trendData || [];
+  const rawTrend = currentFarm?.trendData || [];
+  const data = rawTrend.map((point, idx) => ({
+    ...point,
+    pointIndex: idx + 1,
+  }));
 
-  const CustomTooltip = ({ active, payload, label }) => {
+  const displayedValues = [];
+  for (const pt of data) {
+    if (activeChart === 'all') {
+      for (const k of ['ndvi', 'ndwi', 'evi', 'baselineNDVI']) {
+        if (typeof pt?.[k] === 'number' && Number.isFinite(pt[k])) {
+          displayedValues.push(pt[k]);
+        }
+      }
+    } else if (typeof pt?.[activeChart] === 'number' && Number.isFinite(pt[activeChart])) {
+      displayedValues.push(pt[activeChart]);
+    }
+  }
+  const minVal = displayedValues.length > 0 ? Math.min(...displayedValues) : 0;
+  const yMin = minVal < 0 ? Math.max(-1, Math.floor((minVal - 0.05) * 10) / 10) : 0;
+  const yDomain = [yMin, 1];
+
+  const CustomTooltip = ({ active, payload }) => {
     if (active && payload && payload.length) {
       return (
         <div className="p-3 bg-white border border-slate-200 rounded-xl shadow-xl text-xs space-y-1.5 backdrop-blur-md">
-          <p className="font-bold text-slate-800 border-b border-slate-100 pb-1">{label}</p>
+          <p className="font-bold text-slate-800 border-b border-slate-100 pb-1">Multispectral Index Values</p>
           {payload.map((entry, index) => (
             <div key={`item-${index}`} className="flex items-center justify-between gap-4">
               <span className="flex items-center gap-1.5 text-slate-600">
@@ -42,27 +63,27 @@ export default function HealthIndicesChart() {
   };
 
   return (
-    <div className="p-5 sm:p-6 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-5">
+    <div className="p-5 sm:p-6 rounded-2xl bg-white border border-[#e2e7dc] shadow-agri space-y-5">
       
       {/* Chart Header & Control Tabs */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-earth-100 pb-4">
         <div>
           <div className="flex items-center gap-2">
-            <Activity className="w-5 h-5 text-emerald-600" />
-            <h3 className="text-base font-bold text-slate-900">Multispectral Satellite Index Trends</h3>
+            <Activity className="w-5 h-5 text-paddy-600" />
+            <h3 className="text-base font-extrabold text-slate-900">Multispectral Satellite Index Trends</h3>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Temporal NDVI, NDWI & EVI vegetation indices tracked over crop lifecycle
+            Temporal NDVI, NDWI &amp; EVI vegetation indices tracked across observations
           </p>
         </div>
 
         {/* Tab Buttons */}
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200 text-xs">
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-earth-50 rounded-xl border border-earth-200 text-xs">
           <button
             onClick={() => setActiveChart('all')}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all ${
+            className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer ${
               activeChart === 'all'
-                ? 'bg-emerald-600 text-white shadow-sm font-semibold'
+                ? 'bg-[#14532d] text-white shadow-sm font-bold'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -70,9 +91,9 @@ export default function HealthIndicesChart() {
           </button>
           <button
             onClick={() => setActiveChart('ndvi')}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all ${
+            className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer ${
               activeChart === 'ndvi'
-                ? 'bg-emerald-600 text-white shadow-sm font-semibold'
+                ? 'bg-paddy-600 text-white shadow-sm font-bold'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -80,9 +101,9 @@ export default function HealthIndicesChart() {
           </button>
           <button
             onClick={() => setActiveChart('ndwi')}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all ${
+            className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer ${
               activeChart === 'ndwi'
-                ? 'bg-sky-600 text-white shadow-sm font-semibold'
+                ? 'bg-sky-600 text-white shadow-sm font-bold'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -90,9 +111,9 @@ export default function HealthIndicesChart() {
           </button>
           <button
             onClick={() => setActiveChart('evi')}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all ${
+            className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer ${
               activeChart === 'evi'
-                ? 'bg-teal-600 text-white shadow-sm font-semibold'
+                ? 'bg-teal-600 text-white shadow-sm font-bold'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -103,37 +124,37 @@ export default function HealthIndicesChart() {
 
       {/* Index Summary Pills */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Leaf className="w-4 h-4 text-emerald-600" />
+        <div className="p-3.5 rounded-xl bg-paddy-50/70 border border-paddy-200 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <Leaf className="w-4 h-4 text-paddy-600" />
             <div>
-              <p className="text-[10px] text-slate-500 uppercase font-semibold">NDVI (Canopy Health)</p>
-              <p className="text-sm font-bold text-emerald-700">{currentFarm?.cropHealth?.ndvi}</p>
+              <p className="text-[10px] text-slate-500 uppercase font-bold">NDVI (Canopy Health)</p>
+              <p className="text-sm font-extrabold text-paddy-800 tabular-nums">{currentFarm?.cropHealth?.ndvi ?? '—'}</p>
             </div>
           </div>
-          <span className="text-[10px] text-slate-500 font-medium">Norm: 0.2 - 0.85</span>
+          <span className="text-[10px] text-paddy-700 font-semibold">Healthy: &ge; {INDEX_THRESHOLDS.NDVI.healthyMin}</span>
         </div>
 
-        <div className="p-3 rounded-xl bg-sky-50/70 border border-sky-200 flex items-center justify-between">
-          <div className="flex items-center gap-2">
+        <div className="p-3.5 rounded-xl bg-sky-50/70 border border-sky-200 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
             <Droplets className="w-4 h-4 text-sky-600" />
             <div>
-              <p className="text-[10px] text-slate-500 uppercase font-semibold">NDWI (Water Content)</p>
-              <p className="text-sm font-bold text-sky-700">{currentFarm?.cropHealth?.ndwi}</p>
+              <p className="text-[10px] text-slate-500 uppercase font-bold">NDWI (Water Content)</p>
+              <p className="text-sm font-extrabold text-sky-800 tabular-nums">{currentFarm?.cropHealth?.ndwi ?? '—'}</p>
             </div>
           </div>
-          <span className="text-[10px] text-slate-500 font-medium">Norm: 0.3 - 0.7</span>
+          <span className="text-[10px] text-sky-700 font-semibold">Healthy: &ge; {INDEX_THRESHOLDS.NDWI.healthyMin}</span>
         </div>
 
-        <div className="p-3 rounded-xl bg-teal-50/70 border border-teal-200 flex items-center justify-between">
-          <div className="flex items-center gap-2">
+        <div className="p-3.5 rounded-xl bg-earth-50 border border-earth-200 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
             <BarChart2 className="w-4 h-4 text-teal-600" />
             <div>
-              <p className="text-[10px] text-slate-500 uppercase font-semibold">EVI (Biomass Density)</p>
-              <p className="text-sm font-bold text-teal-700">{currentFarm?.cropHealth?.evi}</p>
+              <p className="text-[10px] text-slate-500 uppercase font-bold">EVI (Biomass Density)</p>
+              <p className="text-sm font-extrabold text-teal-800 tabular-nums">{currentFarm?.cropHealth?.evi ?? '—'}</p>
             </div>
           </div>
-          <span className="text-[10px] text-slate-500 font-medium">Norm: 0.2 - 0.75</span>
+          <span className="text-[10px] text-teal-700 font-semibold">Healthy: &ge; {INDEX_THRESHOLDS.EVI.healthyMin}</span>
         </div>
       </div>
 
@@ -143,11 +164,12 @@ export default function HealthIndicesChart() {
           {activeChart === 'all' ? (
             <LineChart data={data} margin={{ top: 10, right: 20, left: -20, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" opacity={0.8} />
-              <XAxis dataKey="day" stroke="#64748b" fontSize={11} />
-              <YAxis domain={[0, 1]} stroke="#64748b" fontSize={11} />
+              <XAxis dataKey="pointIndex" tick={false} tickLine={false} height={10} stroke="#64748b" />
+              <YAxis domain={yDomain} stroke="#64748b" fontSize={11} />
               <Tooltip content={<CustomTooltip />} />
               <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '10px' }} />
-              <ReferenceLine y={0.75} label={{ value: 'Healthy Threshold (0.75)', fill: '#16a34a', fontSize: 10 }} stroke="#16a34a" strokeDasharray="4 4" />
+              {yMin < 0 && <ReferenceLine y={0} stroke="#cbd5e1" strokeDasharray="2 2" />}
+              <ReferenceLine y={INDEX_THRESHOLDS.NDVI.healthyMin} label={{ value: `Healthy Threshold (${INDEX_THRESHOLDS.NDVI.healthyMin})`, fill: '#16a34a', fontSize: 10 }} stroke="#16a34a" strokeDasharray="4 4" />
               <Line type="monotone" dataKey="ndvi" name="NDVI (Crop Health)" stroke="#16a34a" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 7 }} />
               <Line type="monotone" dataKey="ndwi" name="NDWI (Water Stress)" stroke="#0284c7" strokeWidth={2.5} dot={{ r: 4 }} />
               <Line type="monotone" dataKey="evi" name="EVI (Biomass Index)" stroke="#0d9488" strokeWidth={2} strokeDasharray="3 3" dot={{ r: 3 }} />
@@ -170,10 +192,11 @@ export default function HealthIndicesChart() {
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" opacity={0.8} />
-              <XAxis dataKey="day" stroke="#64748b" fontSize={11} />
-              <YAxis domain={[0, 1]} stroke="#64748b" fontSize={11} />
+              <XAxis dataKey="pointIndex" tick={false} tickLine={false} height={10} stroke="#64748b" />
+              <YAxis domain={yDomain} stroke="#64748b" fontSize={11} />
               <Tooltip content={<CustomTooltip />} />
               <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '10px' }} />
+              {yMin < 0 && <ReferenceLine y={0} stroke="#cbd5e1" strokeDasharray="2 2" />}
               {activeChart === 'ndvi' && (
                 <Area type="monotone" dataKey="ndvi" name="NDVI (Vegetation Index)" stroke="#16a34a" fillOpacity={1} fill="url(#colorNdvi)" strokeWidth={3} />
               )}
@@ -191,7 +214,7 @@ export default function HealthIndicesChart() {
       <div className="flex items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-slate-100">
         <div className="flex items-center gap-1.5">
           <Info className="w-3.5 h-3.5 text-slate-400" />
-          <span>NDVI &gt; 0.7 = Vigorous Canopy | NDWI &lt; 0.4 = Moisture Deficit</span>
+          <span>NDVI &ge; {INDEX_THRESHOLDS.NDVI.healthyMin} = Healthy Canopy | NDWI &lt; {INDEX_THRESHOLDS.NDWI.healthyMin} = Moisture Deficit</span>
         </div>
         <span>Data Source: Sentinel-2 Multispectral 10m Ground Resolution</span>
       </div>

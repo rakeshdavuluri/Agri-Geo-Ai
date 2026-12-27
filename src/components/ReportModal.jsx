@@ -1,26 +1,65 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { 
   Printer, 
   Download, 
-  X, 
   Sprout, 
   CheckCircle2, 
   Satellite, 
   CloudSun, 
   Cpu, 
   MapPin, 
-  LogOut, 
-  ArrowLeft,
-  Calendar,
-  Layers,
-  Activity
+  LogOut
 } from 'lucide-react';
+
+function getReportStatusMeta(statusValue) {
+  const norm = String(statusValue || '').trim().toLowerCase();
+  if (norm.includes('severe')) {
+    return {
+      htmlClass: 'badge-alert',
+      badgeClass: 'bg-red-100 text-red-800 border border-red-200',
+      textClass: 'text-red-700',
+    };
+  }
+  if (norm.includes('moderate')) {
+    return {
+      htmlClass: 'badge-moderate',
+      badgeClass: 'bg-amber-100 text-amber-800 border border-amber-200',
+      textClass: 'text-amber-700',
+    };
+  }
+  if (norm.includes('stress')) {
+    return {
+      htmlClass: 'badge-stress',
+      badgeClass: 'bg-orange-100 text-orange-800 border border-orange-200',
+      textClass: 'text-orange-700',
+    };
+  }
+  if (norm.includes('healthy')) {
+    return {
+      htmlClass: 'badge-success',
+      badgeClass: 'bg-emerald-100 text-emerald-800 border border-emerald-200',
+      textClass: 'text-emerald-800',
+    };
+  }
+  return {
+    htmlClass: 'badge-neutral',
+    badgeClass: 'bg-slate-100 text-slate-700 border border-slate-200',
+    textClass: 'text-slate-700',
+  };
+}
 
 export default function ReportModal({ onClose }) {
   const { currentFarm, currentUser } = useApp();
   const navigate = useNavigate();
+  const overlayRef = useRef(null);
+
+  useEffect(() => {
+    if (overlayRef.current) {
+      overlayRef.current.scrollTop = 0;
+    }
+  }, []);
 
   const handleExit = () => {
     if (typeof onClose === 'function') {
@@ -44,7 +83,6 @@ export default function ReportModal({ onClose }) {
   const farmName = farm?.farmName || currentUser?.farmName || 'Paddy Field';
   const cropType = farm?.cropType || currentUser?.cropType || 'Paddy - Sona Masoori (BPT 5204)';
   const cropStage = farm?.cropStage || currentUser?.cropStage || 'Vegetative Stage';
-  const sowingDate = farm?.sowingDate || '2026-08-10';
   const fieldSizeAcres = farm?.fieldSizeAcres || currentUser?.fieldSizeAcres || 6.5;
 
   // Location details
@@ -54,36 +92,30 @@ export default function ReportModal({ onClose }) {
   const pincode = farm?.location?.pincode || currentUser?.location?.pincode || '505001';
 
   // Satellite live indices & quality
-  const ndviVal = health?.ndvi != null ? health.ndvi : -0.005;
-  const ndwiVal = health?.ndwi != null ? health.ndwi : 0.050;
-  const eviVal = health?.evi != null ? health.evi : 0.137;
-  const analysisQuality = health?.analysisQuality || ai?.analysisQuality || 'LIVE_SENTINEL_2';
-  const satelliteSource = satellite?.source || 'Sentinel-2 L2A (ESA / Microsoft Planetary Computer)';
-  const acquisitionDate = satellite?.acquisitionDate || health?.acquisitionDate || '2026-09-29';
-  const cloudCover = satellite?.cloudCover != null ? satellite.cloudCover : 4.2;
+  const ndviVal = health?.ndvi != null ? health.ndvi : '—';
+  const ndwiVal = health?.ndwi != null ? health.ndwi : '—';
+  const eviVal = health?.evi != null ? health.evi : '—';
+  const analysisQuality = health?.analysisQuality || ai?.analysisQuality || 'UNAVAILABLE';
+  const satelliteSource = satellite?.dataSource || satellite?.source || 'Sentinel-2 L2A (ESA / Microsoft Planetary Computer)';
+  const cloudCoverDisplay = satellite?.cloudCover != null ? `${satellite.cloudCover}%` : 'N/A';
 
   // Weather & forecast
-  const tempVal = weather?.temperature != null ? weather.temperature : 24.3;
-  const humidityVal = weather?.humidity != null ? weather.humidity : 86;
-  const rainfallVal = weather?.rainfall != null ? weather.rainfall : 0;
-  const windVal = weather?.windSpeed != null ? weather.windSpeed : 4.9;
+  const tempVal = weather?.temperature != null ? weather.temperature : 'N/A';
+  const humidityVal = weather?.humidity != null ? weather.humidity : 'N/A';
+  const rainfallVal = weather?.rainfall != null ? weather.rainfall : 'N/A';
+  const windSpeedDisplay = weather?.windSpeed != null ? `${weather.windSpeed} km/h` : 'N/A';
   
-  const forecastList = weather?.forecast && weather.forecast.length > 0 ? weather.forecast : [
-    { day: 'Today', temp: tempVal, humidity: humidityVal, rainProb: '0%' },
-    { day: 'Tomorrow', temp: Math.round((tempVal - 0.2) * 10) / 10, humidity: Math.min(95, humidityVal + 5), rainProb: '0%' },
-    { day: 'Wed', temp: Math.round((tempVal - 0.8) * 10) / 10, humidity: Math.min(95, humidityVal + 9), rainProb: '15%' },
-    { day: 'Thu', temp: Math.round((tempVal - 1.5) * 10) / 10, humidity: Math.min(95, humidityVal + 8), rainProb: '25%' },
-    { day: 'Fri', temp: Math.round((tempVal - 1.1) * 10) / 10, humidity: Math.min(95, humidityVal + 10), rainProb: '35%' }
-  ];
+  const forecastList = Array.isArray(weather?.forecast) ? weather.forecast : [];
 
   // AI Prediction
   const modelName = ai?.modelName || 'XGBoost Crop Stress Classification';
-  const predictionStatus = health?.status || ai?.status || 'Severe Stress';
-  const stressCategory = ai?.stressType || ai?.stressCategory || 'Severe Vegetation Stress';
-  const confidence = ai?.confidence != null ? Number(ai.confidence).toFixed(2) : '98.36';
-  const riskLevel = ai?.riskLevel || 'High Risk';
-  const affectedArea = ai?.affectedAreaPercentage != null ? ai.affectedAreaPercentage : 45;
-  const diagnosticSummary = ai?.diagnosticSummary || `XGBoost evaluated live Sentinel-2 NDVI (${ndviVal}), NDWI (${ndwiVal}), EVI (${eviVal}), Temperature (${tempVal}°C), and Rainfall (${rainfallVal}mm). ${stressCategory} diagnosed.`;
+  const predictionStatus = ai?.status || health?.status || 'Unavailable';
+  const statusMeta = getReportStatusMeta(predictionStatus);
+  const stressCategory = ai?.stressType || ai?.stressCategory || 'Unavailable';
+  const confidenceDisplay = ai?.confidence != null ? `${Number(ai.confidence).toFixed(2)}%` : 'N/A';
+  const riskLevel = ai?.riskLevel || 'Unavailable';
+  const affectedAreaDisplay = ai?.affectedAreaPercentage != null ? `${ai.affectedAreaPercentage}%` : 'N/A';
+  const diagnosticSummary = ai?.diagnosticSummary || 'Telemetry and prediction summary pending live analysis.';
   const reportDate = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 
   // Print via browser print dialog
@@ -115,7 +147,10 @@ export default function ReportModal({ onClose }) {
     .card-title { font-size: 11px; font-weight: 700; text-transform: uppercase; color: #475569; margin-bottom: 8px; letter-spacing: 0.5px; }
     .badge { display: inline-block; padding: 4px 10px; border-radius: 9999px; font-weight: 700; font-size: 11px; }
     .badge-alert { background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
+    .badge-stress { background: #ffedd5; color: #9a3412; border: 1px solid #fed7aa; }
+    .badge-moderate { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
     .badge-success { background: #d1fae5; color: #065f46; border: 1px solid #a7f3d0; }
+    .badge-neutral { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
     .badge-info { background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; }
     .index-val { font-size: 22px; font-weight: 800; margin: 4px 0; }
     .rec-item { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 14px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: flex-start; }
@@ -136,7 +171,7 @@ export default function ReportModal({ onClose }) {
       <div class="meta">
         <div>Date: <span class="meta-strong">${reportDate}</span></div>
         <div>System ID: <span class="meta-strong">AGRI-GEO-${Date.now().toString().slice(-6)}</span></div>
-        <div style="margin-top:4px;">Status: <span class="badge ${predictionStatus.toLowerCase().includes('severe') ? 'badge-alert' : 'badge-success'}">${predictionStatus}</span></div>
+        <div style="margin-top:4px;">Status: <span class="badge ${statusMeta.htmlClass}">${predictionStatus}</span></div>
       </div>
     </div>
 
@@ -149,7 +184,7 @@ export default function ReportModal({ onClose }) {
         <div style="color: #475569;">Phone: ${farmerPhone}</div>
         <div style="margin-top: 8px; font-weight: 600; color: #0f172a;">Farm: ${farmName} (${fieldSizeAcres} Acres)</div>
         <div style="color: #475569;">Crop Name: <strong>${cropType}</strong></div>
-        <div style="color: #475569;">Growth Stage: <strong>${cropStage}</strong> (Sown: ${sowingDate})</div>
+        <div style="color: #475569;">Growth Stage: <strong>${cropStage}</strong></div>
       </div>
 
       <div class="card" style="margin-bottom:0;">
@@ -167,8 +202,7 @@ export default function ReportModal({ onClose }) {
       <div class="card-title">3. Satellite Analysis (Sentinel-2 L2A Multispectral)</div>
       <div style="display:flex; justify-content:space-between; margin-bottom:12px; font-size:11px; color:#475569;">
         <div>Data Source: <strong>${satelliteSource}</strong></div>
-        <div>Acquisition Date: <strong>${acquisitionDate}</strong></div>
-        <div>Cloud Cover: <strong>${cloudCover}%</strong></div>
+        <div>Cloud Cover: <strong>${cloudCoverDisplay}</strong></div>
         <div>Quality: <strong>${analysisQuality}</strong></div>
       </div>
 
@@ -190,7 +224,7 @@ export default function ReportModal({ onClose }) {
         </div>
       </div>
       <div style="font-size: 12px; color: #0f172a; font-weight: 600; padding-top: 8px; border-top: 1px solid #e2e8f0;">
-        Affected Plot Canopy Area: <strong style="color: #d97706;">${affectedArea}%</strong>
+        Affected Plot Canopy Area: <strong style="color: #d97706;">${affectedAreaDisplay}</strong>
       </div>
     </div>
 
@@ -203,8 +237,8 @@ export default function ReportModal({ onClose }) {
           <div style="font-size: 12px; color: #475569;">Classification: <strong>${predictionStatus}</strong></div>
         </div>
         <div>
-          <span class="badge badge-info" style="margin-right: 6px;">Confidence: ${confidence}%</span>
-          <span class="badge ${riskLevel.toLowerCase().includes('high') ? 'badge-alert' : 'badge-success'}">Risk: ${riskLevel}</span>
+          <span class="badge badge-info" style="margin-right: 6px;">Confidence: ${confidenceDisplay}</span>
+          <span class="badge ${statusMeta.htmlClass}">Risk: ${riskLevel}</span>
         </div>
       </div>
       <p style="font-size: 12px; color: #475569; margin-top: 8px; line-height: 1.6;">${diagnosticSummary}</p>
@@ -217,7 +251,7 @@ export default function ReportModal({ onClose }) {
         <div>Temperature: <strong>${tempVal}°C</strong></div>
         <div>Humidity: <strong>${humidityVal}%</strong></div>
         <div>Rainfall: <strong>${rainfallVal} mm</strong></div>
-        <div>Wind Speed: <strong>${windVal} km/h</strong></div>
+        <div>Wind Speed: <strong>${windSpeedDisplay}</strong></div>
       </div>
 
       <div style="font-size: 11px; font-weight: 700; color: #64748b; margin-top: 6px; text-transform: uppercase;">5-Day Forecast</div>
@@ -268,7 +302,10 @@ export default function ReportModal({ onClose }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/70 backdrop-blur-sm overflow-y-auto print:p-0 print:bg-white">
+    <div
+      ref={overlayRef}
+      className="fixed inset-0 z-50 flex items-start justify-center p-3 sm:p-6 bg-slate-900/70 backdrop-blur-sm overflow-y-auto print:static print:inset-auto print:block print:overflow-visible print:p-0 print:bg-white"
+    >
       <div className="relative w-full max-w-3xl bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden my-4 print:border-none print:shadow-none print:my-0 print:max-w-full">
         
         {/* Header Actions - Hidden during Print */}
@@ -336,7 +373,7 @@ export default function ReportModal({ onClose }) {
             <div className="text-right text-xs text-slate-500">
               <p className="font-semibold text-slate-900">Date: {reportDate}</p>
               <p>System ID: AGRI-GEO-2026</p>
-              <span className={`inline-block mt-1 px-2.5 py-0.5 rounded text-[10px] font-bold ${predictionStatus.toLowerCase().includes('severe') ? 'bg-red-100 text-red-800 border border-red-200' : 'bg-emerald-100 text-emerald-800 border border-emerald-200'}`}>
+              <span className={`inline-block mt-1 px-2.5 py-0.5 rounded text-[10px] font-bold ${statusMeta.badgeClass}`}>
                 {predictionStatus}
               </span>
             </div>
@@ -354,7 +391,7 @@ export default function ReportModal({ onClose }) {
                 <p className="font-semibold text-slate-900">Farm: {farmName}</p>
                 <p className="text-slate-600">Acreage: <strong>{fieldSizeAcres} Acres</strong></p>
                 <p className="text-slate-600">Crop Name: <strong>{cropType}</strong></p>
-                <p className="text-slate-600">Growth Stage: <strong>{cropStage}</strong> (Sown: {sowingDate})</p>
+                <p className="text-slate-600">Growth Stage: <strong>{cropStage}</strong></p>
               </div>
             </div>
 
@@ -380,7 +417,7 @@ export default function ReportModal({ onClose }) {
                 3. Satellite Analysis (Sentinel-2 L2A)
               </h4>
               <span className="text-[11px] text-slate-500">
-                Acquired: <strong>{acquisitionDate}</strong> • Cloud: <strong>{cloudCover}%</strong>
+                Cloud: <strong>{cloudCoverDisplay}</strong>
               </span>
             </div>
 
@@ -404,7 +441,7 @@ export default function ReportModal({ onClose }) {
 
             <div className="flex items-center justify-between pt-1 text-xs text-slate-700">
               <span>Source: <strong>{satelliteSource}</strong></span>
-              <span>Affected Plot Canopy: <strong className="text-amber-700">{affectedArea}%</strong></span>
+              <span>Affected Plot Canopy: <strong className="text-amber-700">{affectedAreaDisplay}</strong></span>
             </div>
           </div>
 
@@ -416,15 +453,15 @@ export default function ReportModal({ onClose }) {
                 4. AI Prediction ({modelName})
               </span>
               <div className="flex items-center gap-1.5">
-                <span className="px-2.5 py-0.5 rounded font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                  {predictionStatus} ({confidence}% Conf)
+                <span className={`px-2.5 py-0.5 rounded font-bold ${statusMeta.badgeClass}`}>
+                  {predictionStatus} ({confidenceDisplay}{confidenceDisplay !== 'N/A' ? ' Conf' : ''})
                 </span>
                 <span className="px-2 py-0.5 rounded font-semibold bg-amber-100 text-amber-800 text-[11px]">
                   {riskLevel}
                 </span>
               </div>
             </div>
-            <p className="text-slate-800 font-semibold">Stress Category: <span className="text-emerald-800">{stressCategory}</span></p>
+            <p className="text-slate-800 font-semibold">Stress Category: <span className={statusMeta.textClass}>{stressCategory}</span></p>
             <p className="text-slate-600 leading-relaxed text-[11px]">
               {diagnosticSummary}
             </p>
@@ -440,7 +477,7 @@ export default function ReportModal({ onClose }) {
               <div>Temperature: <strong className="text-slate-900">{tempVal}°C</strong></div>
               <div>Humidity: <strong className="text-slate-900">{humidityVal}%</strong></div>
               <div>Rainfall: <strong className="text-slate-900">{rainfallVal} mm</strong></div>
-              <div>Wind Speed: <strong className="text-slate-900">{windVal} km/h</strong></div>
+              <div>Wind Speed: <strong className="text-slate-900">{windSpeedDisplay}</strong></div>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2 border-t border-slate-200">

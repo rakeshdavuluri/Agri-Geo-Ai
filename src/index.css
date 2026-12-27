@@ -5,11 +5,40 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    width: 100%;
+    min-height: 100svh;
+    margin: 0;
+    padding: 0;
+  }
   body {
-    @apply bg-slate-50 text-slate-900 antialiased font-sans selection:bg-emerald-500 selection:text-white;
-    min-height: 100vh;
+    @apply text-slate-900 antialiased font-sans selection:bg-emerald-600 selection:text-white;
+    background-color: #edf4ec;
+    background-image:
+      radial-gradient(at 15% 10%, rgba(22, 163, 74, 0.07) 0px, transparent 50%),
+      radial-gradient(at 88% 85%, rgba(21, 128, 61, 0.06) 0px, transparent 52%),
+      linear-gradient(155deg, #e8f2e7 0%, #f5f9f3 48%, #ebf3e9 100%);
+    width: 100%;
+    min-height: 100svh;
+    margin: 0;
+    padding: 0;
     overflow-x: hidden;
   }
+  #root {
+    width: 100%;
+    min-height: 100svh;
+  }
+}
+
+/* Soft botanical leaf-vein & field-contour canvas for all dashboard modules */
+.agri-bg-canvas {
+  background-color: #edf4ec;
+  background-image:
+    url("data:image/svg+xml,%3Csvg width='120' height='120' viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%2314532d' stroke-opacity='0.04' stroke-width='1'%3E%3Cpath d='M0 90 Q 30 70 60 90 T 120 90'/%3E%3Cpath d='M0 45 Q 30 25 60 45 T 120 45'/%3E%3Cpath d='M25 18 C 34 10, 42 18, 33 28 C 24 28, 20 22, 25 18 Z'/%3E%3Cpath d='M85 68 C 94 60, 102 68, 93 78 C 84 78, 80 72, 85 68 Z'/%3E%3C/g%3E%3C/svg%3E"),
+    radial-gradient(at 12% 14%, rgba(34, 197, 94, 0.08) 0px, transparent 48%),
+    radial-gradient(at 86% 80%, rgba(20, 83, 45, 0.06) 0px, transparent 50%),
+    linear-gradient(155deg, #e7f1e6 0%, #f5f9f3 50%, #eaf3e8 100%);
+  background-attachment: fixed;
 }
 
 /* Custom Leaflet Map adjustments */

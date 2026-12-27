@@ -3,12 +3,13 @@ import os
 import joblib
 import numpy as np
 from recommendation import generate_recommendation
+from utils.model_metrics import get_model_metadata
 
 predict_bp = Blueprint("predict", __name__)
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MODEL_PATH = os.path.join(BASE_DIR, "model.joblib")
-ENCODER_PATH = os.path.join(BASE_DIR, "label_encoder.joblib")
+MODEL_PATH = os.path.join(BASE_DIR, "model_v2.joblib")
+ENCODER_PATH = os.path.join(BASE_DIR, "label_encoder_v2.joblib")
 
 # Load model if available
 model = None
@@ -55,22 +56,28 @@ def predict_crop_stress():
             stress = "Severe Stress"
             confidence = 96.87
 
-    # Risk metrics
-    if "healthy" in stress.lower():
+    # Risk metrics mapped explicitly across all four classes
+    norm_stress = str(stress).strip().lower()
+    if "healthy" in norm_stress:
         risk_level = "Low Risk"
         affected_area = 2.5
         stress_type = "Optimal Vegetative Canopy & Water Balance"
         stress_category = "Healthy"
-    elif "moderate" in stress.lower():
+    elif "moderate" in norm_stress:
         risk_level = "Medium Risk"
         affected_area = 18.5
         stress_type = "Moderate Vegetation & Water Stress"
-        stress_category = "Moderate Stress"
-    else:
+        stress_category = "Moderate"
+    elif "severe" in norm_stress:
         risk_level = "High Risk"
         affected_area = 45.0
         stress_type = "Severe Vegetation Stress"
         stress_category = "Severe Stress"
+    else:  # "Stress"
+        risk_level = "High Risk"
+        affected_area = 35.0
+        stress_type = "Active Crop Moisture & Canopy Stress"
+        stress_category = "Stress"
 
     prediction_result = {
         "modelName": "XGBoost Crop Stress Classification",
@@ -106,11 +113,12 @@ def predict_crop_stress():
 
 @predict_bp.route("/api/predict", methods=["GET"])
 def get_model_info():
+    metadata = get_model_metadata()
     return jsonify({
-        "modelName": "XGBoost Crop Stress Classification",
-        "version": "v2.4",
-        "accuracy": "96.4%",
-        "classes": ["Healthy", "Moderate Stress", "Severe Stress"],
-        "inputFeatures": ["NDVI", "NDWI", "EVI", "Temperature", "Humidity", "Rainfall", "Crop Growth Stage"],
-        "description": "Machine learning model combining Sentinel-2 multispectral indices and weather telemetries to classify paddy crop stress levels."
+        **metadata,
+        "description": (
+            "Machine learning model combining Sentinel-2 multispectral indices "
+            "(NDVI, NDWI, EVI) and weather parameters (Temperature, Rainfall) "
+            "to classify paddy crop stress levels."
+        ),
     })

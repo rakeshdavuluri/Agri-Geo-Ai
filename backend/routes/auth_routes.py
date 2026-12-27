@@ -75,12 +75,14 @@ def register():
             "farmName": farm_name,
             "cropType": data.get("cropType") or "Paddy - Sona Masoori (BPT 5204)",
             "cropStage": data.get("cropStage") or "Vegetative Stage",
+            "sowingDate": (data.get("sowingDate") or data.get("sowing_date") or "").strip() or None,
             "fieldSizeAcres": data.get("fieldSizeAcres") or 5.0,
             "area": data.get("fieldSizeAcres") or 5.0,
             "address": data.get("address") or "Karimnagar District, Telangana",
             "pincode": data.get("pincode") or "505001",
             "latitude": float(data.get("latitude") or 18.4386),
             "longitude": float(data.get("longitude") or 79.1288),
+            "boundaryPolygon": data.get("boundaryPolygon") or data.get("boundary_polygon"),
             "email": email,
             "phone": phone
         }

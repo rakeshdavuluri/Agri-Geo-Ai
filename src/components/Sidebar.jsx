@@ -30,32 +30,40 @@ export default function Sidebar() {
     if (norm.includes('severe')) {
       return {
         status: 'Severe Stress',
-        bg: 'bg-red-500/10 border-red-500/30 text-red-400',
+        dot: 'bg-red-400',
+        bg: 'bg-red-950/60 border-red-400/40 text-red-200',
         icon: ShieldAlert,
+        iconColor: 'text-red-400',
         label: 'Critical Alert Active'
       };
     }
     if (norm.includes('moderate')) {
       return {
         status: 'Moderate Stress',
-        bg: 'bg-amber-500/10 border-amber-500/30 text-amber-400',
+        dot: 'bg-amber-400',
+        bg: 'bg-amber-950/50 border-amber-400/40 text-amber-100',
         icon: AlertTriangle,
-        label: 'Warning - Monitor Crop Condition'
+        iconColor: 'text-amber-400',
+        label: 'Warning - Monitor Crop'
       };
     }
     if (norm.includes('stress')) {
       return {
         status: 'Stress',
-        bg: 'bg-orange-500/10 border-orange-500/30 text-orange-400',
+        dot: 'bg-red-400',
+        bg: 'bg-rose-950/60 border-red-400/40 text-rose-100',
         icon: AlertTriangle,
+        iconColor: 'text-red-400',
         label: 'Attention Required'
       };
     }
     return {
       status: 'Healthy',
-      bg: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400',
+      dot: 'bg-emerald-400',
+      bg: 'bg-emerald-950/60 border-emerald-400/35 text-emerald-100',
       icon: CheckCircle2,
-      label: 'Optimal Field Condition'
+      iconColor: 'text-emerald-400',
+      label: 'No Stress Detected'
     };
   };
 
@@ -64,29 +72,29 @@ export default function Sidebar() {
   const StatusIcon = statusInfo?.icon || CheckCircle2;
 
   return (
-    <aside className="w-64 bg-slate-900 border-r border-slate-800 flex flex-col justify-between hidden md:flex min-h-[calc(100vh-65px)] p-4 shrink-0">
+    <aside className="w-64 bg-gradient-to-b from-[#0b2919] via-[#0f3320] to-[#081f13] border-r border-emerald-950/80 flex flex-col justify-between hidden md:flex min-h-[calc(100vh-65px)] p-4 shrink-0">
       
       <div className="space-y-6">
         
         {/* Farm & Crop Growth Stage Summary */}
-        <div className="p-3.5 rounded-xl bg-slate-800/60 border border-slate-700/80 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Current Stage</span>
-            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+        <div className="p-4 rounded-2xl bg-emerald-950/60 border border-emerald-700/40 space-y-2.5 shadow-sm">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-200/70">Current Stage</span>
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-paddy-500/20 text-paddy-200 border border-paddy-400/30">
               {currentFarm?.cropStage || 'Vegetative Stage'}
             </span>
           </div>
           <div className="text-xs space-y-1">
-            <p className="font-bold text-slate-200 truncate">{currentFarm?.cropType || 'Paddy'}</p>
-            <p className="text-slate-400 text-[11px]">
-              Planted: {currentFarm?.sowingDate || '2026-08-10'} ({currentFarm?.fieldSizeAcres || 6.5} Acres)
+            <p className="font-bold text-white truncate">{currentFarm?.cropType || 'Paddy'}</p>
+            <p className="text-emerald-100/70 text-[11px]">
+              Field Area: <strong className="text-emerald-200">{currentFarm?.fieldSizeAcres || 6.5} Acres</strong>
             </p>
           </div>
         </div>
 
         {/* Navigation Menu */}
-        <div className="space-y-1">
-          <p className="px-3 text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2">
+        <div className="space-y-1.5">
+          <p className="px-3 text-[10px] font-bold text-emerald-200/60 uppercase tracking-wider mb-2">
             System Modules
           </p>
           {navItems.map((item) => {
@@ -96,21 +104,25 @@ export default function Sidebar() {
                 key={item.path}
                 to={item.path}
                 className={({ isActive }) =>
-                  `w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium transition-all group ${
+                  `w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-medium transition-all group ${
                     isActive
-                      ? 'bg-gradient-to-r from-emerald-600/30 to-teal-600/20 border border-emerald-500/40 text-emerald-300 shadow-md shadow-emerald-950/20 font-bold'
-                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/80 border border-transparent'
+                      ? 'bg-gradient-to-r from-paddy-600/80 to-emerald-600/50 border border-paddy-400/50 text-white shadow-md shadow-black/20 font-bold'
+                      : 'text-emerald-100/75 hover:text-white hover:bg-emerald-900/50 border border-transparent'
                   }`
                 }
               >
                 {({ isActive }) => (
                   <>
                     <div className="flex items-center gap-2.5">
-                      <Icon className={`w-4 h-4 transition-colors ${isActive ? 'text-emerald-400' : 'text-slate-400 group-hover:text-emerald-400'}`} />
+                      <Icon className={`w-4 h-4 transition-colors ${isActive ? 'text-paddy-200' : 'text-emerald-300/70 group-hover:text-paddy-300'}`} />
                       <span>{item.label}</span>
                     </div>
                     {item.badge && (
-                      <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase rounded bg-teal-500/20 text-teal-300 border border-teal-500/30">
+                      <span className={`px-1.5 py-0.5 text-[9px] font-bold uppercase rounded border ${
+                        isActive
+                          ? 'bg-white/15 text-white border-white/25'
+                          : 'bg-paddy-500/15 text-paddy-200 border-paddy-400/25'
+                      }`}>
                         {item.badge}
                       </span>
                     )}
@@ -122,19 +134,19 @@ export default function Sidebar() {
         </div>
 
         {/* Location & Registration Direct Nav */}
-        <div className="pt-2 border-t border-slate-800 space-y-1">
+        <div className="pt-3 border-t border-emerald-800/50 space-y-1">
           <button
             onClick={() => navigate('/location')}
-            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-400 hover:text-emerald-300 hover:bg-slate-800/60 transition-all text-left"
+            className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-medium text-emerald-100/80 hover:text-white hover:bg-emerald-900/50 transition-all text-left cursor-pointer"
           >
-            <MapPin className="w-4 h-4 text-emerald-400" />
+            <MapPin className="w-4 h-4 text-paddy-300" />
             <span>Update Farm Location</span>
           </button>
           <button
             onClick={() => navigate('/register')}
-            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-400 hover:text-emerald-300 hover:bg-slate-800/60 transition-all text-left"
+            className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-medium text-emerald-100/80 hover:text-white hover:bg-emerald-900/50 transition-all text-left cursor-pointer"
           >
-            <GraduationCap className="w-4 h-4 text-teal-400" />
+            <GraduationCap className="w-4 h-4 text-amber-300" />
             <span>Register New Farm</span>
           </button>
         </div>
@@ -142,11 +154,14 @@ export default function Sidebar() {
       </div>
 
       {/* Bottom Early Warning Alert Quick Status Box */}
-      <div className="space-y-3">
-        <div className={`p-3 rounded-xl border ${statusInfo.bg} space-y-1.5`}>
-          <div className="flex items-center gap-2">
-            <StatusIcon className="w-4 h-4 flex-shrink-0" />
-            <span className="font-bold text-xs">{statusInfo.status}</span>
+      <div className="space-y-3 pt-4">
+        <div className={`p-3.5 rounded-2xl border ${statusInfo.bg} space-y-1.5 shadow-sm`}>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <StatusIcon className={`w-4 h-4 flex-shrink-0 ${statusInfo.iconColor}`} />
+              <span className="font-bold text-xs">{statusInfo.status}</span>
+            </div>
+            <span className={`w-2 h-2 rounded-full ${statusInfo.dot}`} />
           </div>
           <p className="text-[11px] opacity-90 leading-tight">
             {statusInfo.label}
@@ -154,9 +169,9 @@ export default function Sidebar() {
         </div>
 
         {/* Academic Project Badge */}
-        <div className="p-2.5 rounded-lg bg-slate-950/60 border border-slate-800 text-[10px] text-slate-500 text-center">
-          <p className="font-semibold text-slate-400">Paddy Crop Health AI Platform</p>
-          <p>College Review Evaluation Project</p>
+        <div className="p-3 rounded-xl bg-black/20 border border-emerald-800/40 text-[10px] text-emerald-200/70 text-center">
+          <p className="font-bold text-emerald-100">Paddy Crop Health AI Platform</p>
+          <p className="text-emerald-200/60 mt-0.5">Precision Agriculture &amp; Satellite Telemetry</p>
         </div>
       </div>
 

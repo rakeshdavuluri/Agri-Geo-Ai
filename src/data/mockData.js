@@ -425,20 +425,19 @@ export const AI_MODEL_INFO = {
   version: 'v2.4',
   classes: [
     'Healthy',
-    'Moderate Stress',
-    'Severe Stress'
+    'Moderate',
+    'Severe',
+    'Stress'
   ],
   inputFeatures: [
     'NDVI',
     'NDWI',
     'EVI',
     'Temperature',
-    'Humidity',
-    'Rainfall',
-    'Crop Growth Stage'
+    'Rainfall'
   ],
   description:
-    'Machine learning model combining Sentinel-2 multispectral indices and weather parameters to classify paddy crop stress levels.'
+    'Machine learning model combining Sentinel-2 multispectral indices (NDVI, NDWI, EVI) and weather parameters (Temperature, Rainfall) to classify paddy crop stress levels.'
 };
 
 export const WEATHER_ALERTS = [
@@ -462,21 +461,30 @@ export const WEATHER_ALERTS = [
   }
 ];
 
+// Project-defined Sentinel-2 L2A spectral display thresholds aligned with
+// backend/generate_training_dataset.py (assign_stress_label) and satellite.py (NDVI < 0.40).
+// Assumption: Not site-calibrated field ground-truth limits for every cultivar/soil.
+export const INDEX_THRESHOLDS = {
+  NDVI: { healthyMin: 0.58, moderateMin: 0.40, stressMin: 0.22 },
+  NDWI: { healthyMin: 0.12, moderateMin: 0.00, stressMin: -0.10 },
+  EVI: { healthyMin: 0.35, moderateMin: 0.20 },
+};
+
 export const FARM_HEALTH_THRESHOLDS = {
   NDVI: {
-    severe: '< 0.5',
-    moderate: '0.5 - 0.7',
-    healthy: '> 0.7'
+    severe: '< 0.40',
+    moderate: '0.40 - 0.57',
+    healthy: '>= 0.58'
   },
   NDWI: {
-    severe: '< 0.3',
-    moderate: '0.3 - 0.5',
-    healthy: '> 0.5'
+    severe: '< 0.00',
+    moderate: '0.00 - 0.11',
+    healthy: '>= 0.12'
   },
   EVI: {
-    severe: '< 0.2',
-    moderate: '0.2 - 0.5',
-    healthy: '> 0.5'
+    severe: '< 0.20',
+    moderate: '0.20 - 0.34',
+    healthy: '>= 0.35'
   }
 };
 
@@ -511,13 +519,4 @@ export const SENTINEL_BAND_SPECS = [
     resolution: '20m',
     role: 'Shortwave Infrared moisture absorption for NDWI calculation'
   }
-];
-
-export const XGBOOST_FEATURE_IMPORTANCE = [
-  { feature: 'NDVI (Canopy Density)', importance: 38.5 },
-  { feature: 'NDWI (Moisture Index)', importance: 26.2 },
-  { feature: 'EVI (Enhanced Vegetation)', importance: 18.4 },
-  { feature: 'Temperature (°C)', importance: 9.8 },
-  { feature: 'Rainfall (mm)', importance: 4.6 },
-  { feature: 'Humidity (%)', importance: 2.5 }
 ];

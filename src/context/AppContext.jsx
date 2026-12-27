@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { DEMO_FARMS, SAMPLE_NOTIFICATIONS } from '../data/mockData';
+import { DEMO_FARMS, INDEX_THRESHOLDS, SAMPLE_NOTIFICATIONS } from '../data/mockData';
 import {
   getFarmAnalysis,
+  getModelInfo,
   loginFarmer,
   registerFarmerApi,
   getCurrentSession,
@@ -81,6 +82,22 @@ export const AppProvider = ({ children }) => {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isAuthChecking, setIsAuthChecking] = useState(true);
   const [notifications, setNotifications] = useState(SAMPLE_NOTIFICATIONS);
+  const [modelMetadata, setModelMetadata] = useState(null);
+
+  // Fetch trained XGBoost model feature_importances_ and evaluation metrics from backend
+  useEffect(() => {
+    let isMounted = true;
+    getModelInfo()
+      .then((res) => {
+        if (isMounted && res?.data?.featureImportance) {
+          setModelMetadata(res.data);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   // Restore authenticated session from HttpOnly cookie on mount
   useEffect(() => {
@@ -96,8 +113,58 @@ export const AppProvider = ({ children }) => {
           setCurrentUser(user);
           setIsAuthenticated(true);
           if (userFarms.length > 0) {
-            setFarms(userFarms);
-            const active = userFarms.find((f) => f.id === selectedFarmId) || userFarms[0];
+            let cachedFarm = null;
+            try {
+              const rawCached = localStorage.getItem(CACHE_KEY);
+              if (rawCached) cachedFarm = JSON.parse(rawCached);
+            } catch (e) {}
+
+            const mergedFarms = userFarms.map((serverFarm) => {
+              const isSameFarmAndLocation =
+                cachedFarm &&
+                cachedFarm.id === serverFarm.id &&
+                (!cachedFarm.email || !user.email || cachedFarm.email.toLowerCase() === user.email.toLowerCase()) &&
+                cachedFarm.location?.lat === serverFarm.location?.lat &&
+                cachedFarm.location?.lng === serverFarm.location?.lng;
+
+              if (!isSameFarmAndLocation) {
+                return serverFarm;
+              }
+
+              // Preserve live satellite metadata (e.g. acquisitionDate) from the same
+              // observation when server telemetry lacks it.
+              const sameMetrics = cachedFarm.cropHealth?.ndvi === serverFarm.cropHealth?.ndvi;
+              const mergedSatelliteData =
+                !serverFarm.satelliteData?.acquisitionDate &&
+                cachedFarm.satelliteData?.acquisitionDate &&
+                sameMetrics
+                  ? {
+                      ...(serverFarm.satelliteData || {}),
+                      ...cachedFarm.satelliteData,
+                    }
+                  : serverFarm.satelliteData;
+
+              const mergedWeather =
+                serverFarm.weather?.forecast?.length > 0
+                  ? serverFarm.weather
+                  : cachedFarm.weather?.forecast?.length > 0 && sameMetrics
+                  ? {
+                      ...cachedFarm.weather,
+                      ...(serverFarm.weather || {}),
+                      forecast: cachedFarm.weather.forecast,
+                      windSpeed: serverFarm.weather?.windSpeed ?? cachedFarm.weather?.windSpeed ?? null,
+                    }
+                  : serverFarm.weather;
+
+              return {
+                ...serverFarm,
+                satelliteData: mergedSatelliteData,
+                weather: mergedWeather,
+              };
+            });
+
+            setFarms(mergedFarms);
+            const active = mergedFarms.find((f) => f.id === selectedFarmId) || mergedFarms[0];
             setSelectedFarmId(active.id);
             try {
               localStorage.setItem(CACHE_KEY, JSON.stringify(active));
@@ -180,6 +247,9 @@ export const AppProvider = ({ children }) => {
         const data = response?.data;
 
         if (data) {
+          if (data.modelMetadata) {
+            setModelMetadata(data.modelMetadata);
+          }
           setFarms((prevFarms) => {
             const currentSelected =
               prevFarms.find((f) => f.id === targetFarmId) ||
@@ -234,9 +304,18 @@ export const AppProvider = ({ children }) => {
               ? data.cropHealth.evi
               : (data.aiPrediction?.featuresUsed?.EVI != null ? data.aiPrediction.featuresUsed.EVI : currentSelected.cropHealth?.evi);
 
-            const statusVal = data.cropHealth?.status || data.aiPrediction?.status || currentSelected.cropHealth?.status || 'Severe';
-            const affectedAreaVal = data.cropHealth?.affectedAreaPercentage ?? data.aiPrediction?.affectedAreaPercentage ?? data.affectedAreaPercentage ?? currentSelected.cropHealth?.affectedAreaPercentage;
-            const confidenceVal = data.aiPrediction?.confidence ?? currentSelected.aiPrediction?.confidence ?? 98.67;
+            const statusVal = data.cropHealth?.status || data.aiPrediction?.status || currentSelected.cropHealth?.status || 'Unknown';
+            const hasExplicitAffectedArea =
+              data.cropHealth?.affectedAreaPercentage !== undefined ||
+              data.aiPrediction?.affectedAreaPercentage !== undefined ||
+              data.affectedAreaPercentage !== undefined;
+            const affectedAreaVal = hasExplicitAffectedArea
+              ? (data.cropHealth?.affectedAreaPercentage ?? data.aiPrediction?.affectedAreaPercentage ?? data.affectedAreaPercentage ?? null)
+              : (currentSelected.cropHealth?.affectedAreaPercentage ?? null);
+            const confidenceVal =
+              data.aiPrediction && data.aiPrediction.confidence !== undefined
+                ? data.aiPrediction.confidence
+                : (currentSelected.aiPrediction?.confidence ?? null);
             const isFallbackVal = incomingIsFallback;
             const analysisQualityVal = data.cropHealth?.analysisQuality || data.analysisQuality || (incomingIsFallback ? 'SATELLITE_UNAVAILABLE' : 'LIVE_SENTINEL_2');
             const dataAvailableVal = !incomingIsFallback;
@@ -244,15 +323,19 @@ export const AppProvider = ({ children }) => {
             const updatedFarm = {
               ...currentSelected,
               location: updatedLocation,
+              boundaryPolygon:
+                data.farm?.boundaryPolygon !== undefined
+                  ? data.farm.boundaryPolygon
+                  : currentSelected.boundaryPolygon ?? null,
               satelliteData: {
                 ...(currentSelected.satelliteData || {}),
                 ...(data.satelliteData || {}),
                 isFallback: isFallbackVal,
                 dataAvailable: dataAvailableVal,
                 analysisQuality: analysisQualityVal,
-                dataSource: data.satelliteData?.dataSource || 'Microsoft Planetary Computer',
-                acquisitionDate: data.satelliteData?.acquisitionDate || '2026-09-29',
-                cloudCover: data.satelliteData?.cloudCover != null ? data.satelliteData.cloudCover : currentSelected.satelliteData?.cloudCover
+                dataSource: data.satelliteData?.dataSource || (isFallbackVal ? 'Microsoft Planetary Computer (Unavailable)' : 'Microsoft Planetary Computer'),
+                acquisitionDate: isFallbackVal ? null : (data.satelliteData?.acquisitionDate ?? null),
+                cloudCover: isFallbackVal ? null : (data.satelliteData?.cloudCover ?? null)
               },
               cropHealth: {
                 ...currentSelected.cropHealth,
@@ -269,29 +352,38 @@ export const AppProvider = ({ children }) => {
                 analysisQuality: analysisQualityVal,
                 source: data.satelliteData?.dataSource || data.cropHealth?.source || 'Sentinel-2 L2A Satellite Data',
                 ndviStatus:
-                  liveNdvi >= 0.7
-                    ? 'Optimal Vegetation'
-                    : liveNdvi < 0.3
-                    ? 'Critical Vegetation Stress'
-                    : 'Moderate Canopy',
+                  liveNdvi == null
+                    ? 'Unavailable'
+                    : liveNdvi >= INDEX_THRESHOLDS.NDVI.healthyMin
+                    ? 'Healthy Canopy'
+                    : liveNdvi >= INDEX_THRESHOLDS.NDVI.moderateMin
+                    ? 'Moderate Canopy'
+                    : 'Critical Vegetation Stress',
                 ndwiStatus:
-                  liveNdwi >= 0.4
-                    ? 'Excellent Hydration'
-                    : liveNdwi < 0.1
-                    ? 'Severe Moisture Deficit'
-                    : 'Moderate Moisture',
+                  liveNdwi == null
+                    ? 'Unavailable'
+                    : liveNdwi >= INDEX_THRESHOLDS.NDWI.healthyMin
+                    ? 'Adequate Hydration'
+                    : liveNdwi >= INDEX_THRESHOLDS.NDWI.moderateMin
+                    ? 'Moderate Moisture'
+                    : 'Moisture Deficit',
                 eviStatus:
-                  liveEvi >= 0.5
+                  liveEvi == null
+                    ? 'Unavailable'
+                    : liveEvi >= INDEX_THRESHOLDS.EVI.healthyMin
                     ? 'High Biomass Density'
+                    : liveEvi >= INDEX_THRESHOLDS.EVI.moderateMin
+                    ? 'Moderate Biomass'
                     : 'Low Biomass Density',
               },
               weather: {
                 ...currentSelected.weather,
                 ...(data.weather || {}),
-                temperature: data.weather?.temperature ?? currentSelected.weather?.temperature ?? 25.0,
-                humidity: data.weather?.humidity ?? currentSelected.weather?.humidity ?? 77,
-                rainfall: data.weather?.rainfall ?? currentSelected.weather?.rainfall ?? 1.0,
-                windSpeed: data.weather?.windSpeed ?? currentSelected.weather?.windSpeed ?? 1.6,
+                temperature: data.weather?.temperature ?? currentSelected.weather?.temperature ?? null,
+                humidity: data.weather?.humidity ?? currentSelected.weather?.humidity ?? null,
+                rainfall: data.weather?.rainfall ?? currentSelected.weather?.rainfall ?? null,
+                windSpeed: data.weather?.windSpeed ?? currentSelected.weather?.windSpeed ?? null,
+                isAvailable: data.weather?.temperature != null,
               },
               aiPrediction: {
                 ...currentSelected.aiPrediction,
@@ -299,12 +391,12 @@ export const AppProvider = ({ children }) => {
                 modelName: data.aiPrediction?.modelName || 'XGBoost Crop Stress Classification',
                 status: statusVal,
                 stressCategory: statusVal,
-                stressType: data.aiPrediction?.stressType || currentSelected.aiPrediction?.stressType || 'Severe Vegetation Stress',
+                stressType: data.aiPrediction?.stressType || currentSelected.aiPrediction?.stressType || null,
                 confidence: confidenceVal,
                 affectedAreaPercentage: affectedAreaVal,
                 affectedAreaMethod: data.aiPrediction?.affectedAreaMethod ?? data.affectedAreaMethod ?? "Sentinel-2 NDVI spatial pixel ratio within farm boundary",
                 affectedAreaThreshold: data.aiPrediction?.affectedAreaThreshold ?? data.affectedAreaThreshold ?? 0.4,
-                riskLevel: data.aiPrediction?.riskLevel || currentSelected.aiPrediction?.riskLevel || 'High Risk',
+                riskLevel: data.aiPrediction?.riskLevel || currentSelected.aiPrediction?.riskLevel || null,
                 isFallback: isFallbackVal,
                 dataAvailable: dataAvailableVal,
                 analysisQuality: analysisQualityVal,
@@ -312,35 +404,37 @@ export const AppProvider = ({ children }) => {
                   NDVI: liveNdvi,
                   NDWI: liveNdwi,
                   EVI: liveEvi,
-                  Temperature: data.weather?.temperature ?? 25.0,
-                  Rainfall: data.weather?.rainfall ?? 1.0
+                  Temperature: data.weather?.temperature ?? null,
+                  Rainfall: data.weather?.rainfall ?? null
                 },
-                diagnosticSummary: data.aiPrediction?.diagnosticSummary || `XGBoost evaluated Sentinel-2 NDVI (${liveNdvi ?? 0}), NDWI (${liveNdwi ?? 0}), EVI (${liveEvi ?? 0}), Temperature (${data.weather?.temperature ?? 25}°C), and Rainfall (${data.weather?.rainfall ?? 1}mm). ${data.aiPrediction?.stressType || 'Severe Vegetation Stress diagnosed'}.`
+                diagnosticSummary: data.aiPrediction?.diagnosticSummary || null
               },
-              aiRecommendations:
-                Array.isArray(data.aiRecommendations) && data.aiRecommendations.length > 0
-                  ? data.aiRecommendations.map((rec, i) => ({
+              aiRecommendations: (() => {
+                const incomingRecs =
+                  Array.isArray(data.aiRecommendations) && data.aiRecommendations.length > 0
+                    ? data.aiRecommendations
+                    : Array.isArray(data.farm?.aiRecommendations) && data.farm.aiRecommendations.length > 0
+                    ? data.farm.aiRecommendations
+                    : null;
+                return incomingRecs
+                  ? incomingRecs.map((rec, i) => ({
                       id: rec.id || `rec-backend-${i}`,
                       title: rec.title,
-                      priority: rec.priority || 'High',
+                      priority: rec.priority || 'Medium',
                       description: rec.description,
                       timeframe: rec.timeframe || 'Immediate',
                       category: rec.category || 'Crop Health',
                     }))
-                  : currentSelected.aiRecommendations,
+                  : (currentSelected.aiRecommendations || []);
+              })(),
+              recommendationMetadata:
+                data.recommendationMetadata ??
+                data.farm?.recommendationMetadata ??
+                currentSelected.recommendationMetadata ??
+                null,
               trendData: (data.farm?.trendData && data.farm.trendData.length > 0)
                 ? data.farm.trendData
-                : (currentSelected.trendData || [
-                    { day: 'Day 10', ndvi: 0.30, ndwi: 0.60, evi: 0.22, baselineNDVI: 0.75 },
-                    { day: 'Day 20', ndvi: 0.35, ndwi: 0.40, evi: 0.25, baselineNDVI: 0.75 },
-                    {
-                      day: 'Day 45 Current',
-                      ndvi: liveNdvi != null ? liveNdvi : -0.005,
-                      ndwi: liveNdwi != null ? liveNdwi : 0.050,
-                      evi: liveEvi != null ? liveEvi : 0.137,
-                      baselineNDVI: 0.75
-                    }
-                  ])
+                : (currentSelected.trendData || [])
             };
 
             try {
@@ -482,8 +576,13 @@ export const AppProvider = ({ children }) => {
     setFarms((prev) => {
       const updated = prev.map((f) => {
         if (f.id === selectedFarmId) {
+          const nextBoundary =
+            locationData.boundaryPolygon !== undefined
+              ? locationData.boundaryPolygon
+              : f.boundaryPolygon;
           return {
             ...f,
+            boundaryPolygon: nextBoundary,
             location: {
               ...f.location,
               ...locationData
@@ -563,6 +662,7 @@ export const AppProvider = ({ children }) => {
         apiError,
         isAuthenticated,
         isAuthChecking,
+        modelMetadata,
         fetchLiveFarmAnalysis,
         login,
         registerFarmer,

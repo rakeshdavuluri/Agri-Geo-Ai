@@ -3,6 +3,12 @@ from datetime import timedelta
 from flask import Flask, jsonify, request, session
 from flask_cors import CORS
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"), override=False)
+except ImportError:
+    pass
+
 from models.farm_model import (
     init_db,
     get_farm_by_id,
@@ -13,7 +19,8 @@ from models.farm_model import (
     save_farm_metrics,
     add_farm_history_record,
     update_farm_location,
-    update_farm_location_for_user
+    update_farm_location_for_user,
+    deserialize_boundary_polygon
 )
 from routes.farm_routes import farm_bp, format_farm_response
 from routes.weather_routes import weather_bp
@@ -24,7 +31,8 @@ from routes.auth_routes import auth_bp
 from satellite import get_satellite_data
 from weather import get_weather_data
 from prediction import predict_stress
-from recommendation import generate_recommendation
+from recommendation import generate_smart_recommendations
+from utils.model_metrics import get_model_metadata
 
 app = Flask(__name__)
 
@@ -102,6 +110,11 @@ def farm_location():
     lon = data.get("longitude")
     loc_name = data.get("locationName") or data.get("address") or "Selected Farm Location"
     farm_id = data.get("farmId") or data.get("id")
+    boundary_polygon = data.get("boundaryPolygon") if "boundaryPolygon" in data else data.get("boundary_polygon")
+    clear_boundary = (
+        ("boundaryPolygon" in data and data.get("boundaryPolygon") is None)
+        or ("boundary_polygon" in data and data.get("boundary_polygon") is None)
+    )
 
     if lat is None or lon is None:
         return jsonify({
@@ -130,22 +143,48 @@ def farm_location():
             "error": "Longitude must be between -180 and 180 degrees"
         }), 400
 
+    if boundary_polygon is not None:
+        from satellite import parse_boundary_geometry
+        try:
+            parse_boundary_geometry(boundary_polygon)
+        except ValueError as ve:
+            return jsonify({
+                "success": False,
+                "error": f"Invalid boundaryPolygon: {ve}"
+            }), 400
+
     user_id = session.get("user_id")
     if user_id:
-        res = update_farm_location_for_user(user_id, lat, lon, loc_name, farm_id=farm_id)
+        res = update_farm_location_for_user(
+            user_id,
+            lat,
+            lon,
+            loc_name,
+            farm_id=farm_id,
+            boundary_polygon=boundary_polygon,
+            clear_boundary=clear_boundary
+        )
         if isinstance(res, dict) and not res.get("success"):
             return jsonify({
                 "success": False,
                 "error": res.get("error", "Failed to update location.")
             }), res.get("status_code", 400)
     else:
-        update_farm_location(lat, lon, loc_name, farm_id=farm_id)
+        update_farm_location(
+            lat,
+            lon,
+            loc_name,
+            farm_id=farm_id,
+            boundary_polygon=boundary_polygon,
+            clear_boundary=clear_boundary
+        )
 
     return jsonify({
         "success": True,
         "latitude": lat,
         "longitude": lon,
         "locationName": loc_name,
+        "boundaryPolygon": boundary_polygon,
         "message": "Farm location saved successfully"
     }), 200
 
@@ -195,10 +234,18 @@ def farm_analysis():
     lat = request.args.get("latitude", default=default_lat, type=float)
     lon = request.args.get("longitude", default=default_lon, type=float)
     acreage = request.args.get("fieldSizeAcres", default=default_area, type=float) or default_area
+    boundary_param = request.args.get("boundaryPolygon") or request.args.get("boundary_polygon")
+    stored_boundary = deserialize_boundary_polygon(target_farm.get("boundary_polygon")) if target_farm else None
+    boundary_polygon = boundary_param if boundary_param else stored_boundary
 
     # Attempt real Sentinel-2 retrieval from Microsoft Planetary Computer
     try:
-        satellite_data = get_satellite_data(lat, lon, acreage=acreage)
+        satellite_data = get_satellite_data(
+            lat,
+            lon,
+            acreage=acreage,
+            boundary_polygon=boundary_polygon,
+        )
         is_fallback = False
         analysis_quality = "LIVE_SENTINEL_2"
     except Exception as e:
@@ -209,6 +256,8 @@ def farm_analysis():
             "ndvi": 0.175,
             "ndwi": -0.022,
             "evi": 0.218,
+            "boundaryMode": "EXACT_FARM_POLYGON" if boundary_polygon else "APPROXIMATE_POINT_BUFFER",
+            "isApproximateBoundary": not bool(boundary_polygon),
             "source": "Sentinel-2 L2A Satellite Data (Baseline Fallback)",
             "isFallback": True,
             "dataAvailable": False,
@@ -216,12 +265,14 @@ def farm_analysis():
             "satelliteData": {
                 "satellite": "Sentinel-2",
                 "collection": "sentinel-2-l2a",
-                "sceneId": "S2B_MSIL2A_FALLBACK",
-                "acquisitionDate": "2026-09-29",
-                "cloudCover": 10.8,
+                "sceneId": None,
+                "acquisitionDate": None,
+                "cloudCover": None,
                 "latitude": lat,
                 "longitude": lon,
-                "dataSource": "Microsoft Planetary Computer (Fallback)",
+                "dataSource": "Microsoft Planetary Computer (Unavailable)",
+                "boundaryMode": "EXACT_FARM_POLYGON" if boundary_polygon else "APPROXIMATE_POINT_BUFFER",
+                "isApproximateBoundary": not bool(boundary_polygon),
                 "isFallback": True,
                 "dataAvailable": False,
                 "analysisQuality": "SATELLITE_UNAVAILABLE"
@@ -260,12 +311,28 @@ def farm_analysis():
             )
             saved_location_name = matched_farm.get("address") or matched_farm.get("locationName") or saved_location_name
 
+    sat_meta = satellite_data.get("satelliteData") or {}
+
+    # Always run the actual XGBoost v2 prediction on Sentinel-2 indices and weather
     prediction = predict_stress(satellite_data, weather_data)
-    recommendations = generate_recommendation(prediction)
+
+    recommendations, recommendation_meta = generate_smart_recommendations(
+        prediction,
+        farm=target_farm,
+        satellite_data=satellite_data,
+        weather_data=weather_data,
+        farm_id=target_farm["id"] if target_farm else None,
+    )
 
     # Persist live observation & latest metrics if target_farm is owned
     status_val = prediction.get("status", "Healthy")
-    status_score = 92 if "healthy" in status_val.lower() else 55 if "moderate" in status_val.lower() else 35
+    status_score = (
+        92
+        if "healthy" in status_val.lower()
+        else 55
+        if "moderate" in status_val.lower()
+        else 35
+    )
     if target_farm and user_id and target_farm.get("user_id") == user_id:
         save_farm_metrics(target_farm["id"], user_id, {
             "ndvi": satellite_data["ndvi"],
@@ -275,6 +342,11 @@ def farm_analysis():
             "status_score": status_score,
             "chlorophyll_index": 40.0
         })
+        persisted_prediction_meta = {
+            **prediction,
+            "aiRecommendations": recommendations,
+            "recommendationMetadata": recommendation_meta,
+        }
         add_farm_history_record(
             farm_id=target_farm["id"],
             ndvi=satellite_data["ndvi"],
@@ -284,9 +356,16 @@ def farm_analysis():
             humidity=weather_data.get("humidity"),
             rainfall=weather_data.get("rainfall"),
             health_status=status_val,
-            confidence=prediction.get("confidence", 95.0),
-            affected_area=prediction.get("affectedAreaPercentage", 0.0),
-            source=satellite_data.get("source", "Sentinel-2 Analysis")
+            confidence=prediction.get("confidence"),
+            affected_area=prediction.get("affectedAreaPercentage"),
+            source=satellite_data.get("source", "Sentinel-2 Analysis"),
+            acquisition_date=sat_meta.get("acquisitionDate"),
+            scene_id=sat_meta.get("sceneId"),
+            cloud_cover=sat_meta.get("cloudCover"),
+            analysis_quality=analysis_quality,
+            satellite_metadata=sat_meta,
+            weather_metadata=weather_data,
+            prediction_metadata=persisted_prediction_meta
         )
 
     updated_farm_data = None
@@ -294,6 +373,26 @@ def farm_analysis():
         fresh_farm_row = get_farm_by_id(target_farm["id"])
         if fresh_farm_row:
             updated_farm_data = format_farm_response(fresh_farm_row)
+
+    sat_meta_payload = satellite_data.get("satelliteData", {
+        "satellite": "Sentinel-2",
+        "collection": "sentinel-2-l2a",
+        "acquisitionDate": None,
+        "cloudCover": None,
+        "latitude": lat,
+        "longitude": lon,
+        "dataSource": "Microsoft Planetary Computer",
+        "affectedAreaPercentage": prediction.get("affectedAreaPercentage"),
+        "affectedAreaMethod": prediction.get("affectedAreaMethod"),
+        "affectedAreaThreshold": prediction.get("affectedAreaThreshold"),
+        "isFallback": is_fallback,
+        "dataAvailable": not is_fallback,
+        "analysisQuality": analysis_quality
+    })
+    sat_meta_payload = {
+        **sat_meta_payload,
+        "analysisQuality": analysis_quality,
+    }
 
     return jsonify({
         "location": {
@@ -306,9 +405,14 @@ def farm_analysis():
             "ndwi": satellite_data["ndwi"],
             "evi": satellite_data["evi"],
             "status": prediction["status"],
-            "affectedAreaPercentage": prediction.get("affectedAreaPercentage", 0.0),
+            "affectedAreaPercentage": prediction.get("affectedAreaPercentage"),
             "affectedAreaMethod": prediction.get("affectedAreaMethod"),
             "affectedAreaThreshold": prediction.get("affectedAreaThreshold"),
+            "boundaryMode": satellite_data.get("boundaryMode"),
+            "isApproximateBoundary": satellite_data.get("isApproximateBoundary"),
+            "boundaryLimitation": satellite_data.get("boundaryLimitation"),
+            "validPixelCount": satellite_data.get("validPixelCount"),
+            "totalBoundaryPixels": satellite_data.get("totalBoundaryPixels"),
             "isFallback": is_fallback,
             "dataAvailable": not is_fallback,
             "analysisQuality": analysis_quality
@@ -316,22 +420,10 @@ def farm_analysis():
         "weather": weather_data,
         "aiPrediction": prediction,
         "aiRecommendations": recommendations,
-        "satelliteData": satellite_data.get("satelliteData", {
-            "satellite": "Sentinel-2",
-            "collection": "sentinel-2-l2a",
-            "acquisitionDate": "2026-09-29",
-            "cloudCover": 10.8,
-            "latitude": lat,
-            "longitude": lon,
-            "dataSource": "Microsoft Planetary Computer",
-            "affectedAreaPercentage": prediction.get("affectedAreaPercentage", 0.0),
-            "affectedAreaMethod": prediction.get("affectedAreaMethod"),
-            "affectedAreaThreshold": prediction.get("affectedAreaThreshold"),
-            "isFallback": is_fallback,
-            "dataAvailable": not is_fallback,
-            "analysisQuality": analysis_quality
-        }),
-        "affectedAreaPercentage": prediction.get("affectedAreaPercentage", 0.0),
+        "recommendationMetadata": recommendation_meta,
+        "modelMetadata": get_model_metadata(),
+        "satelliteData": sat_meta_payload,
+        "affectedAreaPercentage": prediction.get("affectedAreaPercentage"),
         "affectedAreaMethod": prediction.get("affectedAreaMethod"),
         "affectedAreaThreshold": prediction.get("affectedAreaThreshold"),
         "isFallback": is_fallback,

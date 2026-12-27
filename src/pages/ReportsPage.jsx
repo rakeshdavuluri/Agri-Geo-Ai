@@ -48,9 +48,27 @@ export default function ReportsPage() {
             </div>
             <div className="p-3 rounded-lg bg-white border border-slate-200">
               <p className="text-slate-500 text-[10px] uppercase font-semibold">Classification</p>
-              <p className="font-bold text-emerald-700">
-                {currentFarm?.cropHealth?.status || 'Healthy'} ({currentFarm?.aiPrediction?.confidence || 96}%)
-              </p>
+              {(() => {
+                const statusLabel = currentFarm?.aiPrediction?.status || currentFarm?.cropHealth?.status || 'Unavailable';
+                const norm = String(statusLabel).toLowerCase();
+                const statusColor = norm.includes('severe')
+                  ? 'text-red-700'
+                  : norm.includes('moderate')
+                  ? 'text-amber-700'
+                  : norm.includes('stress')
+                  ? 'text-orange-700'
+                  : norm.includes('healthy')
+                  ? 'text-emerald-700'
+                  : 'text-slate-700';
+                const confLabel = currentFarm?.aiPrediction?.confidence != null
+                  ? `${Number(currentFarm.aiPrediction.confidence).toFixed(2)}%`
+                  : 'N/A';
+                return (
+                  <p className={`font-bold ${statusColor}`}>
+                    {statusLabel} ({confLabel})
+                  </p>
+                );
+              })()}
             </div>
           </div>
         </div>

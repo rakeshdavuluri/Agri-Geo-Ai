@@ -100,6 +100,9 @@ export default function DashboardPage() {
                       </div>
                     </div>
                     <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-teal-50 text-teal-700 border border-teal-200">
+                      {ai?.confidence != null ? `${ai.confidence}% Confidence` : 'Confidence N/A'}
+                    </span>
+                  </div>
             <div className="space-y-3 text-xs">
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
                 <span className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">Classified Stress Condition</span>
